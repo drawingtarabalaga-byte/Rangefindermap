@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import com.example.math.DistanceMath
 import com.example.model.CameraTarget
 import com.example.model.ElevationEditorState
+import com.example.model.ImageryProvider
 import com.example.model.MapMode
 import com.example.model.MeasurePoint
 import com.example.model.RangeFinderUiState
@@ -235,6 +236,17 @@ class RangeFinderViewModel : ViewModel() {
                 mapMode = nextMode,
                 isWaterFlowEnabled = if (nextMode == MapMode.SATELLITE_2D) false else state.isWaterFlowEnabled,
             )
+        }
+    }
+
+    fun onToggleImageryProvider() {
+        _uiState.update { state ->
+            val next = if (state.imageryProvider == ImageryProvider.GOOGLE) {
+                ImageryProvider.ESRI
+            } else {
+                ImageryProvider.GOOGLE
+            }
+            state.copy(imageryProvider = next)
         }
     }
 

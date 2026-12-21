@@ -16,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.model.CameraTarget
+import com.example.model.ImageryProvider
 import com.example.model.MapMode
 import com.example.model.MeasurePoint
 import com.example.model.TerrainProfileSample
@@ -60,6 +61,12 @@ class MapEngineController {
         val wv = webView ?: return
         val modeStr = if (mode == MapMode.TERRAIN_3D) "3D" else "2D"
         wv.evaluateJavascript("window.rfSetMode && window.rfSetMode('$modeStr', $exaggeration);", null)
+    }
+
+    fun syncProvider(provider: ImageryProvider) {
+        val wv = webView ?: return
+        val code = if (provider == ImageryProvider.ESRI) "ESRI" else "GOOGLE"
+        wv.evaluateJavascript("window.rfSetProvider && window.rfSetProvider('$code');", null)
     }
 
     fun syncExaggeration(exaggeration: Double) {
@@ -177,6 +184,7 @@ fun SatelliteMapView(
     controller: MapEngineController,
     points: List<MeasurePoint>,
     mapMode: MapMode,
+    imageryProvider: ImageryProvider,
     terrainExaggeration: Double,
     isWaterFlowEnabled: Boolean,
     isMapReady: Boolean,
@@ -242,6 +250,12 @@ fun SatelliteMapView(
     LaunchedEffect(isMapReady, mapMode) {
         if (isMapReady) {
             controller.syncMode(mapMode, terrainExaggeration)
+        }
+    }
+
+    LaunchedEffect(isMapReady, imageryProvider) {
+        if (isMapReady) {
+            controller.syncProvider(imageryProvider)
         }
     }
 

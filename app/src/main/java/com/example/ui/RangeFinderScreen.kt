@@ -74,6 +74,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
 import com.example.location.GpsLocationHelper
+import com.example.model.ImageryProvider
 import com.example.model.MapMode
 import com.example.ui.components.CrosshairOverlay
 import com.example.ui.components.ElevationEditorDialog
@@ -177,6 +178,7 @@ fun RangeFinderScreen(
             controller = mapController,
             points = uiState.points,
             mapMode = uiState.mapMode,
+            imageryProvider = uiState.imageryProvider,
             terrainExaggeration = uiState.terrainExaggeration,
             isWaterFlowEnabled = uiState.isWaterFlowEnabled,
             isMapReady = uiState.isMapReady,
@@ -199,10 +201,14 @@ fun RangeFinderScreen(
             demElevationMeters = uiState.centerDemElevationMeters,
         )
 
-        // 3. Top floating distance badge (flat Haversine + 3D Pythagorean slope + 2D/3D toggle)
+        // 3. Top floating distance badge (side-by-side Jarak Datar + Jarak Miring 3D + live preview)
         FloatingDistanceBadge(
             summary = uiState.summary,
             pointCount = uiState.points.size,
+            lastPoint = uiState.points.lastOrNull(),
+            centerLatitude = uiState.centerLatitude,
+            centerLongitude = uiState.centerLongitude,
+            centerDemElevationMeters = uiState.centerDemElevationMeters,
             mapMode = uiState.mapMode,
             onBadgeClick = viewModel::onOpenProfileSheet,
             onToggleMapMode = {
@@ -223,6 +229,36 @@ fun RangeFinderScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalAlignment = Alignment.End,
         ) {
+            // Satellite imagery source toggle (Google Satelit / Esri Satelit)
+            Surface(
+                color = ObsidianGlass,
+                shape = RoundedCornerShape(14.dp),
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .border(
+                        1.dp,
+                        if (uiState.imageryProvider == ImageryProvider.GOOGLE) LaserEmerald.copy(alpha = 0.6f) else HydroCyan.copy(alpha = 0.6f),
+                        RoundedCornerShape(14.dp),
+                    )
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        viewModel.onToggleImageryProvider()
+                    }
+                    .testTag("imagery_provider_button"),
+            ) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (uiState.imageryProvider == ImageryProvider.GOOGLE) "G-Sat" else "Esri",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = if (uiState.imageryProvider == ImageryProvider.GOOGLE) LaserEmerald else HydroCyan,
+                    )
+                }
+            }
+
             // Real-time water flow contour simulation toggle
             RailIconButton(
                 icon = Icons.Rounded.WaterDrop,

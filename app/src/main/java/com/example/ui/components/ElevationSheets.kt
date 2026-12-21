@@ -432,7 +432,7 @@ fun ElevationProfileSheet(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height((points.size * 68).coerceIn(68, 250).dp),
+                    .height((points.size * 78).coerceIn(78, 270).dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 itemsIndexed(points, key = { _, pt -> pt.id }) { idx, pt ->
@@ -482,7 +482,14 @@ fun ElevationProfileSheet(
                             )
                             if (segInfo != null) {
                                 Text(
-                                    text = "3D ${DistanceMath.formatDistanceInline(segInfo.slopeMeters)} · Δh ${DistanceMath.formatSignedElevation(segInfo.deltaElevationMeters)}m (${String.format(Locale.US, "%.1f°", segInfo.slopeAngleDegrees)})",
+                                    text = "Datar ${DistanceMath.formatDistanceInline(segInfo.horizontalMeters)} · Δh ${DistanceMath.formatSignedElevation(segInfo.deltaElevationMeters)}m",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = InkSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "3D √(${String.format(Locale.US, "%.1f", segInfo.horizontalMeters)}² + ${String.format(Locale.US, "%.1f", kotlin.math.abs(segInfo.deltaElevationMeters))}²) = ${DistanceMath.formatDistanceInline(segInfo.slopeMeters)} (${String.format(Locale.US, "%.1f°", segInfo.slopeAngleDegrees)})",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = LaserEmerald,
                                     maxLines = 1,

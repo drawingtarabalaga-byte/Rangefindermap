@@ -5,6 +5,11 @@ enum class MapMode {
     TERRAIN_3D,
 }
 
+enum class ImageryProvider {
+    GOOGLE,
+    ESRI,
+}
+
 data class MeasurePoint(
     val id: Long,
     val label: String,
@@ -66,6 +71,7 @@ data class RangeFinderUiState(
     val points: List<MeasurePoint> = emptyList(),
     val summary: MeasurementSummary = MeasurementSummary(),
     val mapMode: MapMode = MapMode.SATELLITE_2D,
+    val imageryProvider: ImageryProvider = ImageryProvider.GOOGLE,
     val isWaterFlowEnabled: Boolean = false,
     val terrainExaggeration: Double = 1.5,
     val centerLatitude: Double = -6.9175,

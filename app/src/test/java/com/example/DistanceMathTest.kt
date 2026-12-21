@@ -17,10 +17,11 @@ class DistanceMathTest {
 
     @Test
     fun `slope distance applies pythagorean theorem accurately`() {
-        // Horizontal 40m, elevation from 1m (A) to 30m (B) -> delta = 29m
-        val expected = sqrt(40.0 * 40.0 + 29.0 * 29.0)
-        val actual = DistanceMath.slopeDistanceMeters(40.0, 29.0)
+        // User example: flat 50m, A = 1m, B = 30m -> delta = 29m -> sqrt(50^2 + 29^2) = 57.80m
+        val expected = sqrt(50.0 * 50.0 + 29.0 * 29.0)
+        val actual = DistanceMath.slopeDistanceMeters(50.0, 29.0)
         assertEquals(expected, actual, 0.0001)
+        assertEquals(57.80, actual, 0.01)
     }
 
     @Test
