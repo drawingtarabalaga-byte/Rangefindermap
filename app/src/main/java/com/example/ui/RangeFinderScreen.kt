@@ -1,0 +1,588 @@
+package com.example.ui
+
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddLocationAlt
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.WaterDrop
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.R
+import com.example.location.GpsLocationHelper
+import com.example.model.MapMode
+import com.example.ui.components.CrosshairOverlay
+import com.example.ui.components.ElevationEditorDialog
+import com.example.ui.components.ElevationProfileSheet
+import com.example.ui.components.FloatingDistanceBadge
+import com.example.ui.components.ResetConfirmDialog
+import com.example.ui.map.MapEngineController
+import com.example.ui.map.SatelliteMapView
+import com.example.ui.theme.DangerCoral
+import com.example.ui.theme.GlassStroke
+import com.example.ui.theme.GlassStrokeStrong
+import com.example.ui.theme.HydroCyan
+import com.example.ui.theme.HydroCyanTint
+import com.example.ui.theme.InkMuted
+import com.example.ui.theme.InkPrimary
+import com.example.ui.theme.InkSecondary
+import com.example.ui.theme.LaserEmerald
+import com.example.ui.theme.ObsidianCard
+import com.example.ui.theme.ObsidianGlass
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.SlopeAmber
+import com.example.ui.theme.SlopeAmberTint
+import kotlinx.coroutines.launch
+import java.util.Locale
+import kotlin.math.abs
+
+@Composable
+fun RangeFinderScreen(
+    viewModel: RangeFinderViewModel = viewModel(),
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val mapController = remember { MapEngineController() }
+    val gpsHelper = remember(context) { GpsLocationHelper(context.applicationContext) }
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    val msgPermissionDenied = stringResource(R.string.msg_gps_permission_denied)
+    val msgGpsUnavailable = stringResource(R.string.msg_gps_unavailable)
+    val msgWaterOn = stringResource(R.string.msg_water_flow_on)
+    val msgWaterOff = stringResource(R.string.msg_water_flow_off)
+
+    fun fetchAndCenterGps() {
+        viewModel.onSetLocatingGps(true)
+        scope.launch {
+            val location = gpsHelper.getCurrentLocation()
+            if (location != null) {
+                viewModel.onFlyToLocation(location.latitude, location.longitude, zoom = 18.5)
+            } else {
+                viewModel.onSetLocatingGps(false)
+                viewModel.onShowMessage(msgGpsUnavailable)
+            }
+        }
+    }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) { grants ->
+        val fineGranted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true
+        val coarseGranted = grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (fineGranted || coarseGranted) {
+            fetchAndCenterGps()
+        } else {
+            viewModel.onShowMessage(msgPermissionDenied)
+        }
+    }
+
+    fun requestGpsCenter() {
+        val hasFine = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION,
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasCoarse = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasFine || hasCoarse) {
+            fetchAndCenterGps()
+        } else {
+            locationPermissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                ),
+            )
+        }
+    }
+
+    LaunchedEffect(uiState.statusMessage) {
+        val msg = uiState.statusMessage
+        if (msg != null) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.onClearMessage()
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        // 1. Full-screen clean satellite & 3D terrain WebGL engine
+        SatelliteMapView(
+            controller = mapController,
+            points = uiState.points,
+            mapMode = uiState.mapMode,
+            terrainExaggeration = uiState.terrainExaggeration,
+            isWaterFlowEnabled = uiState.isWaterFlowEnabled,
+            isMapReady = uiState.isMapReady,
+            pendingCameraTarget = uiState.pendingCameraTarget,
+            isFetchingProfile = uiState.isFetchingTerrainProfile,
+            onMapReady = viewModel::onMapReady,
+            onCameraMoved = viewModel::onCameraMoved,
+            onCenterDemElevation = viewModel::onCenterDemElevationUpdated,
+            onPointTapped = viewModel::onOpenPointEditor,
+            onDemElevationForPoint = viewModel::onDemElevationForPoint,
+            onTerrainProfileReady = viewModel::onTerrainProfileReceived,
+            onCameraTargetConsumed = viewModel::onConsumeCameraTarget,
+            modifier = Modifier.fillMaxSize(),
+        )
+
+        // 2. Optical center crosshair (+) locked to dead center
+        CrosshairOverlay(
+            latitude = uiState.centerLatitude,
+            longitude = uiState.centerLongitude,
+            demElevationMeters = uiState.centerDemElevationMeters,
+        )
+
+        // 3. Top floating distance badge (flat Haversine + 3D Pythagorean slope + 2D/3D toggle)
+        FloatingDistanceBadge(
+            summary = uiState.summary,
+            pointCount = uiState.points.size,
+            mapMode = uiState.mapMode,
+            onBadgeClick = viewModel::onOpenProfileSheet,
+            onToggleMapMode = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                viewModel.onToggleMapMode()
+            },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 12.dp),
+        )
+
+        // 4. Right-side compact precision utility rail (Water Flow, Relief Scale, Compass, Zoom)
+        Column(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.End,
+        ) {
+            // Real-time water flow contour simulation toggle
+            RailIconButton(
+                icon = Icons.Rounded.WaterDrop,
+                contentDescription = stringResource(R.string.cd_toggle_water),
+                tint = if (uiState.isWaterFlowEnabled) HydroCyan else InkPrimary,
+                activeBg = if (uiState.isWaterFlowEnabled) HydroCyanTint else ObsidianGlass,
+                activeBorder = if (uiState.isWaterFlowEnabled) HydroCyan else GlassStroke,
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    val turningOn = !uiState.isWaterFlowEnabled
+                    viewModel.onToggleWaterFlow()
+                    viewModel.onShowMessage(if (turningOn) msgWaterOn else msgWaterOff)
+                },
+                testTag = "water_flow_toggle_button",
+            )
+
+            // Relief exaggeration pill when 3D Terrain mode is active
+            AnimatedVisibility(
+                visible = uiState.mapMode == MapMode.TERRAIN_3D,
+                enter = fadeIn() + scaleIn(),
+                exit = fadeOut() + scaleOut(),
+            ) {
+                Surface(
+                    color = ObsidianGlass,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .border(1.dp, SlopeAmber.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            viewModel.onCycleTerrainExaggeration()
+                        }
+                        .testTag("terrain_exaggeration_button"),
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = String.format(Locale.US, "%.1f×", uiState.terrainExaggeration),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = SlopeAmber,
+                        )
+                    }
+                }
+            }
+
+            // North compass reset (appears whenever map is rotated)
+            AnimatedVisibility(
+                visible = abs(uiState.centerBearing) > 2.0,
+                enter = fadeIn() + scaleIn(),
+                exit = fadeOut() + scaleOut(),
+            ) {
+                Surface(
+                    color = ObsidianGlass,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .border(1.dp, GlassStrokeStrong, CircleShape),
+                ) {
+                    IconButton(
+                        onClick = { viewModel.onResetNorth() },
+                        modifier = Modifier.testTag("north_compass_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Explore,
+                            contentDescription = stringResource(R.string.cd_north_compass),
+                            tint = SlopeAmber,
+                            modifier = Modifier
+                                .size(22.dp)
+                                .rotate((-uiState.centerBearing).toFloat()),
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Fine Zoom + / - stack for pinpoint corner accuracy
+            Surface(
+                color = ObsidianGlass,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.border(1.dp, GlassStroke, RoundedCornerShape(16.dp)),
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    IconButton(
+                        onClick = { mapController.zoomBy(1.0) },
+                        modifier = Modifier.testTag("zoom_in_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = stringResource(R.string.cd_zoom_in),
+                            tint = InkPrimary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .width(28.dp)
+                            .height(1.dp)
+                            .background(GlassStroke),
+                    )
+                    IconButton(
+                        onClick = { mapController.zoomBy(-1.0) },
+                        modifier = Modifier.testTag("zoom_out_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Remove,
+                            contentDescription = stringResource(R.string.cd_zoom_out),
+                            tint = InkPrimary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        // 5. Snackbar & clean bottom action dock
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .widthIn(max = 520.dp)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            SnackbarHost(hostState = snackbarHostState) { data ->
+                Snackbar(
+                    snackbarData = data,
+                    containerColor = ObsidianCard,
+                    contentColor = InkPrimary,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.padding(bottom = 10.dp),
+                )
+            }
+
+            // Primary "Tambah Titik" pill at the exact center crosshair
+            Button(
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    viewModel.onAddPointAtCrosshair()
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = LaserEmerald,
+                    contentColor = ObsidianSurface,
+                ),
+                shape = RoundedCornerShape(999.dp),
+                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 14.dp),
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 8.dp),
+                modifier = Modifier
+                    .height(52.dp)
+                    .testTag("add_point_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AddLocationAlt,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.action_add_point),
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                    ),
+                    maxLines = 1,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // 3 requested primary bottom controls: GPS / Lokasi Saya, Undo, Reset
+            Surface(
+                color = ObsidianGlass,
+                shape = RoundedCornerShape(22.dp),
+                shadowElevation = 10.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, GlassStrokeStrong, RoundedCornerShape(22.dp)),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BottomDockAction(
+                        icon = Icons.Rounded.MyLocation,
+                        label = stringResource(R.string.action_gps),
+                        isLoading = uiState.isLocatingGps,
+                        tint = HydroCyan,
+                        enabled = !uiState.isLocatingGps,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            requestGpsCenter()
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("gps_button"),
+                    )
+
+                    VerticalDockDivider()
+
+                    BottomDockAction(
+                        icon = Icons.AutoMirrored.Rounded.Undo,
+                        label = stringResource(R.string.action_undo),
+                        tint = if (uiState.points.isNotEmpty()) InkPrimary else InkMuted,
+                        enabled = uiState.points.isNotEmpty(),
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            viewModel.onUndoLastPoint()
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("undo_button"),
+                    )
+
+                    VerticalDockDivider()
+
+                    BottomDockAction(
+                        icon = Icons.Rounded.DeleteSweep,
+                        label = stringResource(R.string.action_reset),
+                        tint = if (uiState.points.isNotEmpty()) DangerCoral else InkMuted,
+                        enabled = uiState.points.isNotEmpty(),
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            viewModel.onRequestReset()
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("reset_button"),
+                    )
+                }
+            }
+        }
+
+        // Manual Elevation Input / Direct Marker Edit Dialog
+        uiState.editorState?.let { editor ->
+            ElevationEditorDialog(
+                editorState = editor,
+                onSave = viewModel::onSavePointElevation,
+                onUseDem = viewModel::onUseDemForPoint,
+                onDelete = viewModel::onDeletePoint,
+                onDismiss = viewModel::onDismissEditor,
+            )
+        }
+
+        // Elevation Profile & Points List Sheet
+        if (uiState.showProfileSheet) {
+            ElevationProfileSheet(
+                points = uiState.points,
+                summary = uiState.summary,
+                samples = uiState.terrainProfile,
+                isLoadingProfile = uiState.isFetchingTerrainProfile,
+                onEditPoint = { pointId ->
+                    viewModel.onOpenPointEditor(pointId)
+                },
+                onDismiss = viewModel::onDismissProfileSheet,
+            )
+        }
+
+        // Reset Confirmation Dialog
+        if (uiState.showResetConfirm) {
+            ResetConfirmDialog(
+                pointCount = uiState.points.size,
+                onConfirm = viewModel::onConfirmReset,
+                onDismiss = viewModel::onDismissResetConfirm,
+            )
+        }
+    }
+}
+
+@Composable
+private fun RailIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    tint: Color,
+    activeBg: Color,
+    activeBorder: Color,
+    onClick: () -> Unit,
+    testTag: String,
+) {
+    Surface(
+        color = activeBg,
+        shape = CircleShape,
+        shadowElevation = 6.dp,
+        modifier = Modifier.border(1.dp, activeBorder, CircleShape),
+    ) {
+        IconButton(
+            onClick = onClick,
+            modifier = Modifier.testTag(testTag),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = tint,
+                modifier = Modifier.size(21.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun BottomDockAction(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    isLoading: Boolean = false,
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(vertical = 10.dp, horizontal = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Box(
+            modifier = Modifier.size(24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (isLoading) {
+                CircularProgressIndicator(
+                    color = HydroCyan,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(18.dp),
+                )
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = tint,
+                    modifier = Modifier.size(21.dp),
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(3.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 10.5.sp,
+            ),
+            color = tint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun VerticalDockDivider() {
+    Box(
+        modifier = Modifier
+            .width(1.dp)
+            .height(28.dp)
+            .background(GlassStroke),
+    )
+}

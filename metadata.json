@@ -1,0 +1,6 @@
+{
+  "name": "Range Finder with Map",
+  "description": "Aplikasi pengukur jarak satelit yang akurat dengan rumus Haversine, bidik tengah (+), jarak miring 3D (Pythagoras), input/edit elevasi manual, simulator medan 3D, profil elevasi, dan simulasi aliran air real-time.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

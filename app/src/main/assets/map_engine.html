@@ -1,0 +1,825 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Range Finder with Map</title>
+  <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0F172A;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    #map {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+    #water-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 4;
+      opacity: 0;
+      transition: opacity 280ms ease;
+    }
+    #water-canvas.active {
+      opacity: 1;
+    }
+    .rf-marker-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      cursor: pointer;
+      transform: translateY(-4px);
+    }
+    .rf-pin {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      background: #0F172A;
+      border: 2.5px solid #22C55E;
+      color: #F8FAFC;
+      font-weight: 700;
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 3px 10px rgba(0, 0, 0, 0.55), 0 0 0 3px rgba(34, 197, 94, 0.25);
+    }
+    .rf-pin.first {
+      border-color: #38BDF8;
+      box-shadow: 0 3px 10px rgba(0, 0, 0, 0.55), 0 0 0 3px rgba(56, 189, 248, 0.28);
+    }
+    .rf-pin.manual {
+      border-color: #F59E0B;
+      box-shadow: 0 3px 10px rgba(0, 0, 0, 0.55), 0 0 0 3px rgba(245, 158, 11, 0.28);
+    }
+    .rf-elev-pill {
+      margin-top: 2px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.88);
+      border: 1px solid rgba(226, 232, 240, 0.28);
+      color: #FDE68A;
+      font-size: 10px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+    }
+    .rf-seg-badge {
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: rgba(11, 18, 32, 0.88);
+      border: 1px solid rgba(34, 197, 94, 0.55);
+      color: #ECFDF5;
+      font-size: 10.5px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.48);
+      pointer-events: none;
+    }
+    .rf-seg-badge.sloped {
+      border-color: rgba(245, 158, 11, 0.72);
+      color: #FEF3C7;
+    }
+    /* Keep MapLibre attribution very subtle and clear of bottom HUD */
+    .maplibregl-ctrl-bottom-right,
+    .maplibregl-ctrl-bottom-left {
+      display: none !important;
+    }
+    .maplibregl-canvas {
+      outline: none;
+    }
+    #fallback-banner {
+      display: none;
+      position: absolute;
+      inset: 0;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      text-align: center;
+      color: #E2E8F0;
+      background: radial-gradient(circle at center, #1E293B 0%, #0F172A 100%);
+      font-size: 14px;
+      line-height: 1.5;
+      z-index: 20;
+    }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <canvas id="water-canvas"></canvas>
+  <div id="fallback-banner">
+    Gagal memuat mesin peta satelit. Pastikan koneksi internet aktif dan perangkat mendukung WebGL.
+  </div>
+
+  <script>
+    (function () {
+      const TERRARIUM_URL = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
+      const ESRI_SATELLITE_URL = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+
+      if (typeof maplibregl === 'undefined') {
+        document.getElementById('fallback-banner').style.display = 'flex';
+        return;
+      }
+
+      const map = new maplibregl.Map({
+        container: 'map',
+        style: {
+          version: 8,
+          sources: {
+            'esri-satellite': {
+              type: 'raster',
+              tiles: [ESRI_SATELLITE_URL],
+              tileSize: 256,
+              maxzoom: 19
+            },
+            'terrain-dem': {
+              type: 'raster-dem',
+              tiles: [TERRARIUM_URL],
+              tileSize: 256,
+              maxzoom: 15,
+              encoding: 'terrarium'
+            },
+            'terrain-hillshade-src': {
+              type: 'raster-dem',
+              tiles: [TERRARIUM_URL],
+              tileSize: 256,
+              maxzoom: 15,
+              encoding: 'terrarium'
+            }
+          },
+          layers: [
+            {
+              id: 'satellite-base',
+              type: 'raster',
+              source: 'esri-satellite',
+              paint: {
+                'raster-resampling': 'linear',
+                'raster-contrast': 0.06,
+                'raster-saturation': 0.08
+              }
+            },
+            {
+              id: 'terrain-hillshade',
+              type: 'hillshade',
+              source: 'terrain-hillshade-src',
+              layout: {
+                visibility: 'none'
+              },
+              paint: {
+                'hillshade-exaggeration': 0.42,
+                'hillshade-shadow-color': '#020617',
+                'hillshade-highlight-color': '#F8FAFC',
+                'hillshade-accent-color': '#0EA5E9'
+              }
+            }
+          ],
+          sky: {
+            'sky-color': '#0B172A',
+            'sky-horizon-blend': 0.45,
+            'horizon-color': '#1E3A5F',
+            'horizon-fog-blend': 0.5,
+            'fog-color': '#0F172A',
+            'fog-ground-blend': 0.75
+          }
+        },
+        center: [107.6191, -6.9175], // Bandung (scenic mountainous basin ideal for 3D terrain & water demo)
+        zoom: 15.5,
+        maxZoom: 22.5,
+        minZoom: 2,
+        pitch: 0,
+        bearing: 0,
+        antialias: true,
+        attributionControl: false
+      });
+
+      const markerObjects = [];
+      const segmentBadgeObjects = [];
+      let currentMode = '2D';
+      let currentExaggeration = 1.5;
+      let waterFlowActive = false;
+      let currentPoints = [];
+
+      // Tile cache for real Terrarium DEM elevation sampling & real-time water flow physics
+      const tileCache = new Map();
+      const pendingTileFetches = new Map();
+      const MAX_CACHED_TILES = 48;
+
+      function latLngToTileXY(lat, lng, z) {
+        const n = Math.pow(2, z);
+        const clampedLat = Math.max(-85.05112878, Math.min(85.05112878, lat));
+        const xFloat = ((lng + 180) / 360) * n;
+        const latRad = (clampedLat * Math.PI) / 180;
+        const yFloat = ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n;
+        return { xFloat, yFloat, tx: Math.floor(xFloat), ty: Math.floor(yFloat) };
+      }
+
+      function fetchDemTile(z, tx, ty) {
+        const maxTile = Math.pow(2, z) - 1;
+        if (ty < 0 || ty > maxTile) return Promise.resolve(null);
+        const wrappedX = ((tx % (maxTile + 1)) + (maxTile + 1)) % (maxTile + 1);
+        const key = z + '/' + wrappedX + '/' + ty;
+        if (tileCache.has(key)) {
+          return Promise.resolve(tileCache.get(key));
+        }
+        if (pendingTileFetches.has(key)) {
+          return pendingTileFetches.get(key);
+        }
+
+        const url = TERRARIUM_URL
+          .replace('{z}', String(z))
+          .replace('{x}', String(wrappedX))
+          .replace('{y}', String(ty));
+
+        const promise = new Promise((resolve) => {
+          const img = new Image();
+          img.crossOrigin = 'anonymous';
+          img.onload = function () {
+            try {
+              const canvas = document.createElement('canvas');
+              canvas.width = 256;
+              canvas.height = 256;
+              const ctx = canvas.getContext('2d', { willReadFrequently: true });
+              ctx.drawImage(img, 0, 0);
+              const imgData = ctx.getImageData(0, 0, 256, 256).data;
+              if (tileCache.size >= MAX_CACHED_TILES) {
+                const oldestKey = tileCache.keys().next().value;
+                tileCache.delete(oldestKey);
+              }
+              tileCache.set(key, imgData);
+              pendingTileFetches.delete(key);
+              resolve(imgData);
+            } catch (e) {
+              pendingTileFetches.delete(key);
+              resolve(null);
+            }
+          };
+          img.onerror = function () {
+            pendingTileFetches.delete(key);
+            resolve(null);
+          };
+          img.src = url;
+        });
+
+        pendingTileFetches.set(key, promise);
+        return promise;
+      }
+
+      function decodeTerrariumPixel(data, px, py) {
+        const x = Math.max(0, Math.min(255, Math.floor(px)));
+        const y = Math.max(0, Math.min(255, Math.floor(py)));
+        const idx = (y * 256 + x) * 4;
+        const r = data[idx];
+        const g = data[idx + 1];
+        const b = data[idx + 2];
+        return (r * 256 + g + b / 256) - 32768;
+      }
+
+      async function sampleElevationMeters(lat, lng, zoomHint) {
+        const z = Math.max(8, Math.min(14, Math.round(zoomHint || map.getZoom())));
+        const { xFloat, yFloat, tx, ty } = latLngToTileXY(lat, lng, z);
+        const data = await fetchDemTile(z, tx, ty);
+        if (!data) return null;
+        // Bilinear interpolation inside tile for smooth elevation reading
+        const fx = (xFloat - tx) * 255;
+        const fy = (yFloat - ty) * 255;
+        const x0 = Math.floor(fx);
+        const y0 = Math.floor(fy);
+        const x1 = Math.min(255, x0 + 1);
+        const y1 = Math.min(255, y0 + 1);
+        const dx = fx - x0;
+        const dy = fy - y0;
+
+        const h00 = decodeTerrariumPixel(data, x0, y0);
+        const h10 = decodeTerrariumPixel(data, x1, y0);
+        const h01 = decodeTerrariumPixel(data, x0, y1);
+        const h11 = decodeTerrariumPixel(data, x1, y1);
+
+        const hTop = h00 * (1 - dx) + h10 * dx;
+        const hBot = h01 * (1 - dx) + h11 * dx;
+        return hTop * (1 - dy) + hBot * dy;
+      }
+
+      function sampleElevationFromCacheSync(lat, lng, z) {
+        const { xFloat, yFloat, tx, ty } = latLngToTileXY(lat, lng, z);
+        const maxTile = Math.pow(2, z) - 1;
+        if (ty < 0 || ty > maxTile) return null;
+        const wrappedX = ((tx % (maxTile + 1)) + (maxTile + 1)) % (maxTile + 1);
+        const key = z + '/' + wrappedX + '/' + ty;
+        const data = tileCache.get(key);
+        if (!data) return null;
+        const fx = (xFloat - tx) * 255;
+        const fy = (yFloat - ty) * 255;
+        return decodeTerrariumPixel(data, fx, fy);
+      }
+
+      function notifyCamera() {
+        const c = map.getCenter();
+        if (window.RangeFinderBridge && window.RangeFinderBridge.onCameraMoved) {
+          window.RangeFinderBridge.onCameraMoved(c.lat, c.lng, map.getZoom(), map.getBearing());
+        }
+      }
+
+      let elevRequestSerial = 0;
+      async function updateCenterElevation() {
+        const serial = ++elevRequestSerial;
+        const c = map.getCenter();
+        const elev = await sampleElevationMeters(c.lat, c.lng, map.getZoom());
+        if (serial !== elevRequestSerial) return;
+        if (window.RangeFinderBridge && window.RangeFinderBridge.onCenterDemElevation) {
+          window.RangeFinderBridge.onCenterDemElevation(elev === null ? NaN : elev);
+        }
+      }
+
+      function setupMeasurementLayers() {
+        if (!map.getSource('measure-line-src')) {
+          map.addSource('measure-line-src', {
+            type: 'geojson',
+            data: { type: 'FeatureCollection', features: [] }
+          });
+        }
+        if (!map.getLayer('measure-line-casing')) {
+          map.addLayer({
+            id: 'measure-line-casing',
+            type: 'line',
+            source: 'measure-line-src',
+            layout: { 'line-cap': 'round', 'line-join': 'round' },
+            paint: {
+              'line-color': 'rgba(15, 23, 42, 0.85)',
+              'line-width': 6.5
+            }
+          });
+        }
+        if (!map.getLayer('measure-line-core')) {
+          map.addLayer({
+            id: 'measure-line-core',
+            type: 'line',
+            source: 'measure-line-src',
+            layout: { 'line-cap': 'round', 'line-join': 'round' },
+            paint: {
+              'line-color': [
+                'case',
+                ['boolean', ['get', 'sloped'], false],
+                '#F59E0B',
+                '#22C55E'
+              ],
+              'line-width': 3.2
+            }
+          });
+        }
+        if (!map.getLayer('measure-line-glow')) {
+          map.addLayer({
+            id: 'measure-line-glow',
+            type: 'line',
+            source: 'measure-line-src',
+            layout: { 'line-cap': 'round', 'line-join': 'round' },
+            paint: {
+              'line-color': [
+                'case',
+                ['boolean', ['get', 'sloped'], false],
+                'rgba(245, 158, 11, 0.35)',
+                'rgba(34, 197, 94, 0.32)'
+              ],
+              'line-width': 11,
+              'line-blur': 5
+            }
+          }, 'measure-line-casing');
+        }
+      }
+
+      function haversineMeters(lat1, lon1, lat2, lon2) {
+        const R = 6371008.8;
+        const dLat = (lat2 - lat1) * Math.PI / 180;
+        const dLon = (lon2 - lon1) * Math.PI / 180;
+        const r1 = lat1 * Math.PI / 180;
+        const r2 = lat2 * Math.PI / 180;
+        const a = Math.sin(dLat / 2) ** 2 + Math.cos(r1) * Math.cos(r2) * Math.sin(dLon / 2) ** 2;
+        return R * 2 * Math.asin(Math.sqrt(Math.min(1, Math.max(0, a))));
+      }
+
+      function formatShortDist(m) {
+        if (m >= 1000) return (m / 1000).toFixed(2) + ' km';
+        if (m >= 100) return m.toFixed(1) + ' m';
+        return m.toFixed(1) + ' m';
+      }
+
+      // Public API called from Kotlin
+      window.rfSetPoints = function (points) {
+        currentPoints = Array.isArray(points) ? points : [];
+
+        // Clear existing DOM markers
+        while (markerObjects.length > 0) markerObjects.pop().remove();
+        while (segmentBadgeObjects.length > 0) segmentBadgeObjects.pop().remove();
+
+        const features = [];
+        for (let i = 0; i < currentPoints.length - 1; i++) {
+          const a = currentPoints[i];
+          const b = currentPoints[i + 1];
+          const flat = haversineMeters(a.lat, a.lng, b.lat, b.lng);
+          const dh = (b.elev || 0) - (a.elev || 0);
+          const isSloped = Math.abs(dh) >= 0.05;
+          const slope = Math.hypot(flat, dh);
+
+          features.push({
+            type: 'Feature',
+            properties: { sloped: isSloped },
+            geometry: {
+              type: 'LineString',
+              coordinates: [[a.lng, a.lat], [b.lng, b.lat]]
+            }
+          });
+
+          const midLng = (a.lng + b.lng) / 2;
+          const midLat = (a.lat + b.lat) / 2;
+          const badge = document.createElement('div');
+          badge.className = 'rf-seg-badge' + (isSloped ? ' sloped' : '');
+          if (isSloped) {
+            const sign = dh > 0 ? '+' : '';
+            badge.textContent = '3D ' + formatShortDist(slope) + ' (' + sign + dh.toFixed(0) + 'm)';
+          } else {
+            badge.textContent = formatShortDist(flat);
+          }
+          const segMarker = new maplibregl.Marker({ element: badge, anchor: 'center' })
+            .setLngLat([midLng, midLat])
+            .addTo(map);
+          segmentBadgeObjects.push(segMarker);
+        }
+
+        const src = map.getSource('measure-line-src');
+        if (src) {
+          src.setData({ type: 'FeatureCollection', features: features });
+        }
+
+        currentPoints.forEach((pt, idx) => {
+          const wrap = document.createElement('div');
+          wrap.className = 'rf-marker-wrap';
+          wrap.setAttribute('aria-label', 'Titik ' + pt.label);
+
+          const pin = document.createElement('div');
+          pin.className = 'rf-pin' + (idx === 0 ? ' first' : '') + (pt.manual ? ' manual' : '');
+          pin.textContent = pt.label;
+
+          const elevPill = document.createElement('div');
+          elevPill.className = 'rf-elev-pill';
+          elevPill.textContent = Number(pt.elev || 0).toFixed(1) + 'm';
+
+          wrap.appendChild(pin);
+          wrap.appendChild(elevPill);
+
+          wrap.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            if (window.RangeFinderBridge && window.RangeFinderBridge.onPointTapped) {
+              window.RangeFinderBridge.onPointTapped(pt.id);
+            }
+          });
+
+          const marker = new maplibregl.Marker({ element: wrap, anchor: 'bottom' })
+            .setLngLat([pt.lng, pt.lat])
+            .addTo(map);
+          markerObjects.push(marker);
+        });
+      };
+
+      window.rfFetchElevationForPoint = async function (pointId, lat, lng) {
+        const elev = await sampleElevationMeters(lat, lng, map.getZoom());
+        if (elev !== null && window.RangeFinderBridge && window.RangeFinderBridge.onDemElevationForPoint) {
+          window.RangeFinderBridge.onDemElevationForPoint(pointId, elev);
+        }
+      };
+
+      window.rfSetMode = function (mode, exaggeration) {
+        currentMode = mode;
+        currentExaggeration = exaggeration || currentExaggeration;
+
+        if (mode === '3D') {
+          map.setTerrain({ source: 'terrain-dem', exaggeration: currentExaggeration });
+          if (map.getLayer('terrain-hillshade')) {
+            map.setLayoutProperty('terrain-hillshade', 'visibility', 'visible');
+          }
+          map.easeTo({
+            pitch: Math.max(58, map.getPitch()),
+            duration: 650
+          });
+        } else {
+          map.setTerrain(null);
+          if (map.getLayer('terrain-hillshade')) {
+            map.setLayoutProperty('terrain-hillshade', 'visibility', 'none');
+          }
+          map.easeTo({
+            pitch: 0,
+            duration: 500
+          });
+        }
+      };
+
+      window.rfSetExaggeration = function (exaggeration) {
+        currentExaggeration = exaggeration;
+        if (currentMode === '3D') {
+          map.setTerrain({ source: 'terrain-dem', exaggeration: currentExaggeration });
+        }
+      };
+
+      window.rfFlyTo = function (lat, lng, zoom, pitch, bearing) {
+        const opts = { center: [lng, lat], duration: 750 };
+        if (zoom !== null && zoom !== undefined) opts.zoom = zoom;
+        if (pitch !== null && pitch !== undefined) opts.pitch = pitch;
+        if (bearing !== null && bearing !== undefined) opts.bearing = bearing;
+        map.flyTo(opts);
+      };
+
+      window.rfZoomBy = function (delta) {
+        map.easeTo({ zoom: Math.max(2, Math.min(22.5, map.getZoom() + delta)), duration: 220 });
+      };
+
+      window.rfRequestTerrainProfile = async function (points) {
+        if (!Array.isArray(points) || points.length < 2) {
+          if (window.RangeFinderBridge && window.RangeFinderBridge.onTerrainProfileReady) {
+            window.RangeFinderBridge.onTerrainProfileReady('[]');
+          }
+          return;
+        }
+        const samples = [];
+        let cumulative = 0;
+        const stepsPerSegment = 14;
+        for (let i = 0; i < points.length - 1; i++) {
+          const a = points[i];
+          const b = points[i + 1];
+          const segDist = haversineMeters(a.lat, a.lng, b.lat, b.lng);
+          const count = (i === points.length - 2) ? stepsPerSegment : stepsPerSegment - 1;
+          for (let s = 0; s <= count; s++) {
+            const t = s / stepsPerSegment;
+            const lat = a.lat + (b.lat - a.lat) * t;
+            const lng = a.lng + (b.lng - a.lng) * t;
+            let elev;
+            if (s === 0) {
+              elev = a.elev;
+            } else if (s === stepsPerSegment) {
+              elev = b.elev;
+            } else {
+              const dem = await sampleElevationMeters(lat, lng, 13);
+              elev = dem !== null ? dem : (a.elev + (b.elev - a.elev) * t);
+            }
+            samples.push({
+              d: cumulative + segDist * t,
+              e: elev,
+              v: s === 0 || s === stepsPerSegment,
+              l: s === 0 ? a.label : (s === stepsPerSegment ? b.label : null)
+            });
+          }
+          cumulative += segDist;
+        }
+        if (window.RangeFinderBridge && window.RangeFinderBridge.onTerrainProfileReady) {
+          window.RangeFinderBridge.onTerrainProfileReady(JSON.stringify(samples));
+        }
+      };
+
+      // ============================================================
+      // REAL-TIME WATER FLOW SIMULATION (STEEPEST DESCENT ON DEM)
+      // ============================================================
+      const waterCanvas = document.getElementById('water-canvas');
+      const wCtx = waterCanvas.getContext('2d');
+      let animFrameId = null;
+      let particles = [];
+      let waterZoom = 12;
+      let fieldReady = false;
+      let flowBounds = null;
+      let particleBounds = null;
+
+      function resizeWaterCanvas() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        waterCanvas.width = Math.floor(w * dpr);
+        waterCanvas.height = Math.floor(h * dpr);
+        waterCanvas.style.width = w + 'px';
+        waterCanvas.style.height = h + 'px';
+        wCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      window.addEventListener('resize', resizeWaterCanvas);
+      resizeWaterCanvas();
+
+      async function prepareDemTilesForViewport() {
+        const bounds = map.getBounds();
+        waterZoom = Math.max(10, Math.min(14, Math.floor(map.getZoom() - 0.5)));
+        const sw = latLngToTileXY(bounds.getSouth(), bounds.getWest(), waterZoom);
+        const ne = latLngToTileXY(bounds.getNorth(), bounds.getEast(), waterZoom);
+        const minX = Math.floor(Math.min(sw.tx, ne.tx));
+        const maxX = Math.floor(Math.max(sw.tx, ne.tx));
+        const minY = Math.floor(Math.min(sw.ty, ne.ty));
+        const maxY = Math.floor(Math.max(sw.ty, ne.ty));
+
+        const tasks = [];
+        let count = 0;
+        for (let tx = minX; tx <= maxX && count < 12; tx++) {
+          for (let ty = minY; ty <= maxY && count < 12; ty++) {
+            tasks.push(fetchDemTile(waterZoom, tx, ty));
+            count++;
+          }
+        }
+        await Promise.all(tasks);
+        flowBounds = bounds;
+        particleBounds = {
+          west: bounds.getWest(),
+          east: bounds.getEast(),
+          south: bounds.getSouth(),
+          north: bounds.getNorth()
+        };
+        fieldReady = true;
+      }
+
+      function spawnParticle(p) {
+        if (!particleBounds) return;
+        const lngSpan = particleBounds.east - particleBounds.west;
+        const latSpan = particleBounds.north - particleBounds.south;
+        p.lng = particleBounds.west + Math.random() * lngSpan;
+        p.lat = particleBounds.south + Math.random() * latSpan;
+        p.prevLng = p.lng;
+        p.prevLat = p.lat;
+        p.age = 0;
+        p.maxAge = 45 + Math.floor(Math.random() * 85);
+        p.speed = 0;
+        p.pooled = false;
+      }
+
+      function initParticles() {
+        particles = [];
+        const total = 360;
+        for (let i = 0; i < total; i++) {
+          const p = {};
+          spawnParticle(p);
+          p.age = Math.floor(Math.random() * p.maxAge);
+          particles.push(p);
+        }
+      }
+
+      function stepAndDrawWater() {
+        if (!waterFlowActive) return;
+
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        wCtx.clearRect(0, 0, w, h);
+
+        if (fieldReady && particleBounds) {
+          // Resolution step for finite-difference terrain gradient (in degrees)
+          const lngSpan = Math.max(0.002, particleBounds.east - particleBounds.west);
+          const latSpan = Math.max(0.002, particleBounds.north - particleBounds.south);
+          const dDeg = Math.max(0.00018, Math.min(0.0012, lngSpan / 110));
+          const stepScale = lngSpan / 420;
+
+          wCtx.lineCap = 'round';
+
+          for (let i = 0; i < particles.length; i++) {
+            const p = particles[i];
+            if (p.age >= p.maxAge) {
+              spawnParticle(p);
+              continue;
+            }
+
+            p.prevLng = p.lng;
+            p.prevLat = p.lat;
+
+            const hE = sampleElevationFromCacheSync(p.lat, p.lng + dDeg, waterZoom);
+            const hW = sampleElevationFromCacheSync(p.lat, p.lng - dDeg, waterZoom);
+            const hN = sampleElevationFromCacheSync(p.lat + dDeg, p.lng, waterZoom);
+            const hS = sampleElevationFromCacheSync(p.lat - dDeg, p.lng, waterZoom);
+
+            if (hE === null || hW === null || hN === null || hS === null) {
+              p.age++;
+              continue;
+            }
+
+            // Downhill steepest-descent vector (-dh/dx, -dh/dy)
+            const gx = -(hE - hW) / (2 * dDeg);
+            const gy = -(hN - hS) / (2 * dDeg);
+            const gradMag = Math.hypot(gx, gy);
+
+            if (gradMag < 18) {
+              // Flat area / valley depression: draw subtle pooling ripple
+              const scr = map.project([p.lng, p.lat]);
+              if (scr.x > -20 && scr.x < w + 20 && scr.y > -20 && scr.y < h + 20) {
+                const ripple = (p.age % 24) / 24;
+                wCtx.strokeStyle = 'rgba(56, 189, 248, ' + ((1 - ripple) * 0.42).toFixed(2) + ')';
+                wCtx.lineWidth = 1.2;
+                wCtx.beginPath();
+                wCtx.arc(scr.x, scr.y, 1.5 + ripple * 6.5, 0, Math.PI * 2);
+                wCtx.stroke();
+              }
+              p.age += 2;
+              continue;
+            }
+
+            const nx = gx / gradMag;
+            const ny = gy / gradMag;
+            const velocity = Math.min(2.8, Math.max(0.45, Math.sqrt(gradMag) / 28));
+            p.speed = velocity;
+
+            p.lng += nx * stepScale * velocity;
+            p.lat += ny * stepScale * velocity * 0.85;
+            p.age++;
+
+            // Fade smoothly in & out
+            const lifeFrac = p.age / p.maxAge;
+            const alpha = Math.sin(lifeFrac * Math.PI) * Math.min(0.92, 0.35 + velocity * 0.25);
+
+            const p1 = map.project([p.prevLng, p.prevLat]);
+            const p2 = map.project([p.lng, p.lat]);
+
+            if (p2.x < -30 || p2.x > w + 30 || p2.y < -30 || p2.y > h + 30) {
+              spawnParticle(p);
+              continue;
+            }
+
+            // Amplify vector line slightly so motion reads unmistakably on high-DPI phones
+            const dx = p2.x - p1.x;
+            const dy = p2.y - p1.y;
+            const segLen = Math.hypot(dx, dy);
+            const boost = segLen > 0.01 ? Math.max(1, 7.5 / segLen) : 1;
+            const tailX = p2.x - dx * Math.min(boost, 6);
+            const tailY = p2.y - dy * Math.min(boost, 6);
+
+            const grad = wCtx.createLinearGradient(tailX, tailY, p2.x, p2.y);
+            grad.addColorStop(0, 'rgba(14, 165, 233, 0.0)');
+            grad.addColorStop(0.65, 'rgba(56, 189, 248, ' + (alpha * 0.8).toFixed(2) + ')');
+            grad.addColorStop(1, 'rgba(224, 242, 254, ' + alpha.toFixed(2) + ')');
+
+            wCtx.strokeStyle = grad;
+            wCtx.lineWidth = velocity > 1.7 ? 2.4 : 1.7;
+            wCtx.beginPath();
+            wCtx.moveTo(tailX, tailY);
+            wCtx.lineTo(p2.x, p2.y);
+            wCtx.stroke();
+          }
+        }
+
+        animFrameId = requestAnimationFrame(stepAndDrawWater);
+      }
+
+      window.rfSetWaterFlow = async function (enabled) {
+        waterFlowActive = !!enabled;
+        if (waterFlowActive) {
+          waterCanvas.classList.add('active');
+          await prepareDemTilesForViewport();
+          initParticles();
+          if (animFrameId) cancelAnimationFrame(animFrameId);
+          animFrameId = requestAnimationFrame(stepAndDrawWater);
+        } else {
+          waterCanvas.classList.remove('active');
+          if (animFrameId) {
+            cancelAnimationFrame(animFrameId);
+            animFrameId = null;
+          }
+          wCtx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+        }
+      };
+
+      // Map lifecycle events
+      map.on('load', function () {
+        setupMeasurementLayers();
+        notifyCamera();
+        updateCenterElevation();
+        if (window.RangeFinderBridge && window.RangeFinderBridge.onMapReady) {
+          window.RangeFinderBridge.onMapReady();
+        }
+      });
+
+      let rafCameraPending = false;
+      map.on('move', function () {
+        if (!rafCameraPending) {
+          rafCameraPending = true;
+          requestAnimationFrame(function () {
+            rafCameraPending = false;
+            notifyCamera();
+          });
+        }
+      });
+
+      map.on('moveend', function () {
+        notifyCamera();
+        updateCenterElevation();
+        if (waterFlowActive) {
+          prepareDemTilesForViewport();
+        }
+      });
+
+      map.on('error', function (e) {
+        // Ignore transient tile errors; only show fatal banner if WebGL failed completely
+        if (e && e.error && String(e.error).toLowerCase().includes('webgl')) {
+          document.getElementById('fallback-banner').style.display = 'flex';
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
