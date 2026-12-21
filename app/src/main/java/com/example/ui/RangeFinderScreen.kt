@@ -51,10 +51,13 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,12 +74,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
+import com.example.location.CompassSensorHelper
 import com.example.location.GpsLocationHelper
 import com.example.model.ImageryProvider
 import com.example.model.MapMode
+import com.example.ui.components.CompassPill
+import com.example.ui.components.CompassRoseCard
 import com.example.ui.components.CrosshairOverlay
 import com.example.ui.components.ElevationEditorDialog
 import com.example.ui.components.ElevationProfileSheet
@@ -114,7 +123,29 @@ fun RangeFinderScreen(
     val scope = rememberCoroutineScope()
     val mapController = remember { MapEngineController() }
     val gpsHelper = remember(context) { GpsLocationHelper(context.applicationContext) }
+    val compassHelper = remember(context) { CompassSensorHelper(context) }
+    val compassReading by compassHelper.reading.collectAsStateWithLifecycle()
+    val lifecycleOwner = LocalLifecycleOwner.current
     val snackbarHostState = remember { SnackbarHostState() }
+
+    var showCompassCard by remember { mutableStateOf(false) }
+    var isHeadingUpEnabled by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner, compassHelper) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> compassHelper.start()
+                Lifecycle.Event.ON_PAUSE -> compassHelper.stop()
+                else -> Unit
+            }
+        }
+        compassHelper.start()
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            compassHelper.stop()
+        }
+    }
 
     val msgPermissionDenied = stringResource(R.string.msg_gps_permission_denied)
     val msgGpsUnavailable = stringResource(R.string.msg_gps_unavailable)
@@ -192,6 +223,13 @@ fun RangeFinderScreen(
         }
     }
 
+    // Smoothly align map bearing with phone orientation when heading-up mode is active
+    LaunchedEffect(isHeadingUpEnabled, compassReading.azimuthDegrees, uiState.isMapReady) {
+        if (isHeadingUpEnabled && uiState.isMapReady && compassReading.isSensorAvailable) {
+            mapController.setBearing(compassReading.azimuthDegrees.toDouble())
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         // 1. Full-screen clean satellite & 3D terrain WebGL engine
         SatelliteMapView(
@@ -222,35 +260,57 @@ fun RangeFinderScreen(
             demElevationMeters = uiState.centerDemElevationMeters,
         )
 
-        // 3. Top floating distance badge (side-by-side Jarak Datar + Jarak Miring 3D + inline manual height)
-        FloatingDistanceBadge(
-            summary = uiState.summary,
-            pointCount = uiState.points.size,
-            lastPoint = uiState.points.lastOrNull(),
-            centerLatitude = uiState.centerLatitude,
-            centerLongitude = uiState.centerLongitude,
-            centerDemElevationMeters = uiState.centerDemElevationMeters,
-            manualSlopeHeightMeters = uiState.manualSlopeHeightMeters,
-            mapMode = uiState.mapMode,
-            onBadgeClick = viewModel::onOpenProfileSheet,
-            onToggleMapMode = {
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                viewModel.onToggleMapMode()
-            },
-            onStepManualHeight = { delta ->
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                viewModel.onStepManualSlopeHeight(delta)
-            },
-            onOpenManualHeightDialog = viewModel::onOpenManualHeightDialog,
-            onResetManualHeight = {
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                viewModel.onSetManualSlopeHeight(0.0)
-            },
+        // 3. Top floating distance badge + live compass pill stacked neatly without overlap
+        Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
+                .fillMaxWidth()
                 .statusBarsPadding()
                 .padding(top = 12.dp),
-        )
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            FloatingDistanceBadge(
+                summary = uiState.summary,
+                pointCount = uiState.points.size,
+                lastPoint = uiState.points.lastOrNull(),
+                centerLatitude = uiState.centerLatitude,
+                centerLongitude = uiState.centerLongitude,
+                centerDemElevationMeters = uiState.centerDemElevationMeters,
+                manualSlopeHeightMeters = uiState.manualSlopeHeightMeters,
+                mapMode = uiState.mapMode,
+                onBadgeClick = viewModel::onOpenProfileSheet,
+                onToggleMapMode = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    viewModel.onToggleMapMode()
+                },
+                onStepManualHeight = { delta ->
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    viewModel.onStepManualSlopeHeight(delta)
+                },
+                onOpenManualHeightDialog = viewModel::onOpenManualHeightDialog,
+                onResetManualHeight = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    viewModel.onSetManualSlopeHeight(0.0)
+                },
+            )
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 560.dp)
+                    .padding(start = 14.dp, top = 8.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                CompassPill(
+                    reading = compassReading,
+                    isHeadingUpEnabled = isHeadingUpEnabled,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        showCompassCard = !showCompassCard
+                    },
+                )
+            }
+        }
 
         // 4. Right-side compact precision utility rail (Water Flow, Relief Scale, Compass, Zoom)
         Column(
@@ -364,7 +424,10 @@ fun RangeFinderScreen(
                         .border(1.dp, GlassStrokeStrong, CircleShape),
                 ) {
                     IconButton(
-                        onClick = { viewModel.onResetNorth() },
+                        onClick = {
+                            isHeadingUpEnabled = false
+                            viewModel.onResetNorth()
+                        },
                         modifier = Modifier.testTag("north_compass_button"),
                     ) {
                         Icon(
@@ -545,6 +608,32 @@ fun RangeFinderScreen(
                 }
             }
         }
+
+        // 4b. Floating precision compass rose card (opened via CompassPill)
+        CompassRoseCard(
+            visible = showCompassCard,
+            reading = compassReading,
+            isHeadingUpEnabled = isHeadingUpEnabled,
+            onToggleHeadingUp = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                val next = !isHeadingUpEnabled
+                isHeadingUpEnabled = next
+                if (next && compassReading.isSensorAvailable && uiState.isMapReady) {
+                    mapController.setBearing(compassReading.azimuthDegrees.toDouble())
+                }
+            },
+            onSnapNorth = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                isHeadingUpEnabled = false
+                viewModel.onResetNorth()
+            },
+            onDismiss = { showCompassCard = false },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .widthIn(max = 420.dp)
+                .navigationBarsPadding()
+                .padding(bottom = 156.dp),
+        )
 
         // Manual Elevation Input / Direct Marker Edit Dialog
         uiState.editorState?.let { editor ->

@@ -95,6 +95,11 @@ class MapEngineController {
         wv.evaluateJavascript("window.rfZoomBy && window.rfZoomBy($delta);", null)
     }
 
+    fun setBearing(bearingDegrees: Double) {
+        val wv = webView ?: return
+        wv.evaluateJavascript("window.rfSetBearing && window.rfSetBearing($bearingDegrees);", null)
+    }
+
     /**
      * Queries the exact live camera center directly from MapLibre so dropped points
      * always match the center crosshair (+) pixel without stale Kotlin state.

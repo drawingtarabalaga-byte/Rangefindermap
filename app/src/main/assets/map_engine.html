@@ -738,6 +738,10 @@
         map.easeTo({ zoom: Math.max(2, Math.min(22.5, map.getZoom() + delta)), duration: 220 });
       };
 
+      window.rfSetBearing = function (bearing) {
+        map.setBearing(bearing);
+      };
+
       window.rfRequestTerrainProfile = async function (points) {
         if (!Array.isArray(points) || points.length < 2) {
           if (window.RangeFinderBridge && window.RangeFinderBridge.onTerrainProfileReady) {
