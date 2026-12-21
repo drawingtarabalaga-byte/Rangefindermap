@@ -51,9 +51,15 @@ object DistanceMath {
     /**
      * Summarizes all segments across ordered measurement points.
      */
-    fun summarize(points: List<MeasurePoint>): MeasurementSummary {
+    fun summarize(
+        points: List<MeasurePoint>,
+        manualSlopeHeightMeters: Double = 0.0,
+    ): MeasurementSummary {
         if (points.size < 2) {
-            return MeasurementSummary()
+            return MeasurementSummary(
+                manualSlopeHeightMeters = manualSlopeHeightMeters,
+                hasElevationDifference = abs(manualSlopeHeightMeters) >= 0.05,
+            )
         }
 
         val segments = mutableListOf<SegmentMeasurement>()
@@ -62,7 +68,7 @@ object DistanceMath {
         var totalGain = 0.0
         var totalLoss = 0.0
         var maxSlopePercent = 0.0
-        var hasElevationDiff = false
+        var hasElevationDiff = abs(manualSlopeHeightMeters) >= 0.05
 
         for (i in 0 until points.lastIndex) {
             val from = points[i]
@@ -107,19 +113,43 @@ object DistanceMath {
             )
         }
 
+        // Apply extra manual slope height (e.g. building top floor height +30m) using Pythagoras
+        val effectiveDeltaH = (points.last().elevationMeters - points.first().elevationMeters) + manualSlopeHeightMeters
+        val combinedSlopeTotal = if (abs(manualSlopeHeightMeters) >= 0.05) {
+            slopeDistanceMeters(totalFlat, effectiveDeltaH)
+        } else {
+            totalSlope
+        }
+
+        val effectiveGain = if (manualSlopeHeightMeters > 0.0) {
+            totalGain + manualSlopeHeightMeters
+        } else {
+            totalGain
+        }
+        val effectiveLoss = if (manualSlopeHeightMeters < 0.0) {
+            totalLoss + abs(manualSlopeHeightMeters)
+        } else {
+            totalLoss
+        }
+
         val avgSlopePct = if (totalFlat > 0.001) {
-            ((totalGain + totalLoss) / totalFlat) * 100.0
+            if (abs(manualSlopeHeightMeters) >= 0.05) {
+                (abs(effectiveDeltaH) / totalFlat) * 100.0
+            } else {
+                ((effectiveGain + effectiveLoss) / totalFlat) * 100.0
+            }
         } else {
             0.0
         }
 
         return MeasurementSummary(
             totalHorizontalMeters = totalFlat,
-            totalSlopeMeters = totalSlope,
-            totalElevationGainMeters = totalGain,
-            totalElevationLossMeters = totalLoss,
+            totalSlopeMeters = combinedSlopeTotal,
+            totalElevationGainMeters = effectiveGain,
+            totalElevationLossMeters = effectiveLoss,
             maxSlopePercent = maxSlopePercent,
             averageSlopePercent = avgSlopePct,
+            manualSlopeHeightMeters = manualSlopeHeightMeters,
             hasElevationDifference = hasElevationDiff,
             segments = segments,
         )

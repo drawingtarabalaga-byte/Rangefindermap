@@ -17,11 +17,14 @@ class DistanceMathTest {
 
     @Test
     fun `slope distance applies pythagorean theorem accurately`() {
-        // User example: flat 50m, A = 1m, B = 30m -> delta = 29m -> sqrt(50^2 + 29^2) = 57.80m
-        val expected = sqrt(50.0 * 50.0 + 29.0 * 29.0)
-        val actual = DistanceMath.slopeDistanceMeters(50.0, 29.0)
-        assertEquals(expected, actual, 0.0001)
-        assertEquals(57.80, actual, 0.01)
+        // User example 1: flat 50m, A = 1m, B = 30m -> delta = 29m -> sqrt(50^2 + 29^2) = 57.80m
+        val actual1 = DistanceMath.slopeDistanceMeters(50.0, 29.0)
+        assertEquals(sqrt(50.0 * 50.0 + 29.0 * 29.0), actual1, 0.0001)
+        assertEquals(57.80, actual1, 0.01)
+
+        // User example 2: device to building flat = 80m, top floor height = 30m -> 85.44m
+        val actual2 = DistanceMath.slopeDistanceMeters(80.0, 30.0)
+        assertEquals(85.44, actual2, 0.01)
     }
 
     @Test
@@ -36,6 +39,19 @@ class DistanceMathTest {
         assertTrue(summary.totalSlopeMeters > summary.totalHorizontalMeters)
         val expectedHypot = DistanceMath.slopeDistanceMeters(summary.totalHorizontalMeters, 29.0)
         assertEquals(expectedHypot, summary.totalSlopeMeters, 0.001)
+    }
+
+    @Test
+    fun `summarize adds manual slope height onto flat points`() {
+        val a = MeasurePoint(1L, "A", -6.91750, 107.61910, elevationMeters = 100.0)
+        val b = MeasurePoint(2L, "B", -6.91750, 107.61982, elevationMeters = 100.0)
+        val summary = DistanceMath.summarize(listOf(a, b), manualSlopeHeightMeters = 30.0)
+
+        assertTrue(summary.hasElevationDifference)
+        assertEquals(30.0, summary.manualSlopeHeightMeters, 0.001)
+        val expectedSlope = DistanceMath.slopeDistanceMeters(summary.totalHorizontalMeters, 30.0)
+        assertEquals(expectedSlope, summary.totalSlopeMeters, 0.001)
+        assertTrue(summary.totalSlopeMeters > summary.totalHorizontalMeters)
     }
 
     @Test

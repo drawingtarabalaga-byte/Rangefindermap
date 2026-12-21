@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddLocationAlt
+import androidx.compose.material.icons.rounded.ChangeHistory
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.MyLocation
@@ -80,7 +81,9 @@ import com.example.ui.components.CrosshairOverlay
 import com.example.ui.components.ElevationEditorDialog
 import com.example.ui.components.ElevationProfileSheet
 import com.example.ui.components.FloatingDistanceBadge
+import com.example.ui.components.ManualSlopeHeightDialog
 import com.example.ui.components.ResetConfirmDialog
+import com.example.ui.components.SlopeCalculatorDialog
 import com.example.ui.map.MapEngineController
 import com.example.ui.map.SatelliteMapView
 import com.example.ui.theme.DangerCoral
@@ -172,6 +175,23 @@ fun RangeFinderScreen(
         }
     }
 
+    // Automatically center on device GPS once when map initializes if permission is already granted
+    LaunchedEffect(uiState.isMapReady) {
+        if (uiState.isMapReady && uiState.points.isEmpty()) {
+            val hasFine = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_FINE_LOCATION,
+            ) == PackageManager.PERMISSION_GRANTED
+            val hasCoarse = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_COARSE_LOCATION,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (hasFine || hasCoarse) {
+                fetchAndCenterGps()
+            }
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         // 1. Full-screen clean satellite & 3D terrain WebGL engine
         SatelliteMapView(
@@ -188,6 +208,7 @@ fun RangeFinderScreen(
             onCameraMoved = viewModel::onCameraMoved,
             onCenterDemElevation = viewModel::onCenterDemElevationUpdated,
             onPointTapped = viewModel::onOpenPointEditor,
+            onPointMoved = viewModel::onPointMoved,
             onDemElevationForPoint = viewModel::onDemElevationForPoint,
             onTerrainProfileReady = viewModel::onTerrainProfileReceived,
             onCameraTargetConsumed = viewModel::onConsumeCameraTarget,
@@ -201,7 +222,7 @@ fun RangeFinderScreen(
             demElevationMeters = uiState.centerDemElevationMeters,
         )
 
-        // 3. Top floating distance badge (side-by-side Jarak Datar + Jarak Miring 3D + live preview)
+        // 3. Top floating distance badge (side-by-side Jarak Datar + Jarak Miring 3D + inline manual height)
         FloatingDistanceBadge(
             summary = uiState.summary,
             pointCount = uiState.points.size,
@@ -209,11 +230,21 @@ fun RangeFinderScreen(
             centerLatitude = uiState.centerLatitude,
             centerLongitude = uiState.centerLongitude,
             centerDemElevationMeters = uiState.centerDemElevationMeters,
+            manualSlopeHeightMeters = uiState.manualSlopeHeightMeters,
             mapMode = uiState.mapMode,
             onBadgeClick = viewModel::onOpenProfileSheet,
             onToggleMapMode = {
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 viewModel.onToggleMapMode()
+            },
+            onStepManualHeight = { delta ->
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                viewModel.onStepManualSlopeHeight(delta)
+            },
+            onOpenManualHeightDialog = viewModel::onOpenManualHeightDialog,
+            onResetManualHeight = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                viewModel.onSetManualSlopeHeight(0.0)
             },
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -258,6 +289,20 @@ fun RangeFinderScreen(
                     )
                 }
             }
+
+            // Straight-line building height / slope calculator (e.g. 80m flat + 30m height = 85.44m)
+            RailIconButton(
+                icon = Icons.Rounded.ChangeHistory,
+                contentDescription = "Kalkulator tinggi dan garis miring",
+                tint = SlopeAmber,
+                activeBg = SlopeAmberTint,
+                activeBorder = SlopeAmber.copy(alpha = 0.7f),
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    viewModel.onOpenSlopeCalculator()
+                },
+                testTag = "slope_calculator_button",
+            )
 
             // Real-time water flow contour simulation toggle
             RailIconButton(
@@ -395,11 +440,16 @@ fun RangeFinderScreen(
                 )
             }
 
-            // Primary "Tambah Titik" pill at the exact center crosshair
+            // Primary "Tambah Titik" pill: reads exact live center directly from MapLibre
             Button(
                 onClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    viewModel.onAddPointAtCrosshair()
+                    mapController.getLiveCenter(
+                        fallbackLat = uiState.centerLatitude,
+                        fallbackLng = uiState.centerLongitude,
+                    ) { liveLat, liveLng ->
+                        viewModel.onAddPointAt(liveLat, liveLng)
+                    }
                 },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = LaserEmerald,
@@ -501,9 +551,70 @@ fun RangeFinderScreen(
             ElevationEditorDialog(
                 editorState = editor,
                 onSave = viewModel::onSavePointElevation,
+                onMoveToCrosshair = { pointId ->
+                    mapController.getLiveCenter(
+                        fallbackLat = uiState.centerLatitude,
+                        fallbackLng = uiState.centerLongitude,
+                    ) { liveLat, liveLng ->
+                        viewModel.onMovePointToCrosshair(pointId, liveLat, liveLng)
+                    }
+                },
                 onUseDem = viewModel::onUseDemForPoint,
                 onDelete = viewModel::onDeletePoint,
                 onDismiss = viewModel::onDismissEditor,
+            )
+        }
+
+        // Quick manual slope height dialog opened from the top badge value chip
+        if (uiState.showManualHeightDialog) {
+            val activeFlat = if (uiState.points.size >= 2) {
+                uiState.summary.totalHorizontalMeters
+            } else {
+                val lastPt = uiState.points.lastOrNull()
+                if (lastPt != null) {
+                    com.example.math.DistanceMath.haversineMeters(
+                        lastPt.latitude,
+                        lastPt.longitude,
+                        uiState.centerLatitude,
+                        uiState.centerLongitude,
+                    )
+                } else {
+                    0.0
+                }
+            }
+            ManualSlopeHeightDialog(
+                currentHeightMeters = uiState.manualSlopeHeightMeters,
+                currentFlatDistanceMeters = activeFlat,
+                onConfirm = viewModel::onSetManualSlopeHeight,
+                onDismiss = viewModel::onDismissManualHeightDialog,
+            )
+        }
+
+        // Building Height / Straight-Line Slope Calculator Dialog
+        if (uiState.showSlopeCalculator) {
+            val lastSeg = uiState.summary.segments.lastOrNull()
+            val liveFlat = if (lastSeg != null) {
+                lastSeg.horizontalMeters
+            } else {
+                val lastPt = uiState.points.lastOrNull()
+                if (lastPt != null) {
+                    com.example.math.DistanceMath.haversineMeters(
+                        lastPt.latitude,
+                        lastPt.longitude,
+                        uiState.centerLatitude,
+                        uiState.centerLongitude,
+                    )
+                } else {
+                    80.0
+                }
+            }
+            SlopeCalculatorDialog(
+                initialHorizontalMeters = liveFlat,
+                initialDeltaHeightMeters = lastSeg?.deltaElevationMeters ?: 30.0,
+                canApplyToMap = uiState.points.size >= 2,
+                applyTargetLabel = uiState.points.lastOrNull()?.label,
+                onApplyToLastPoint = viewModel::onApplyRelativeHeightToLastPoint,
+                onDismiss = viewModel::onDismissSlopeCalculator,
             )
         }
 

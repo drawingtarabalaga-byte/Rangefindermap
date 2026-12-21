@@ -305,6 +305,7 @@
       let waterFlowActive = false;
       let currentPoints = [];
       let styleReady = false;
+      let isDraggingMarker = false;
 
       // Tile cache for real Terrarium DEM elevation sampling & real-time water flow physics
       const tileCache = new Map();
@@ -523,6 +524,7 @@
       }
 
       function applyPointsToMap() {
+        if (isDraggingMarker) return;
         // Clear existing DOM markers
         while (markerObjects.length > 0) markerObjects.pop().remove();
         while (segmentBadgeObjects.length > 0) segmentBadgeObjects.pop().remove();
@@ -585,17 +587,75 @@
           wrap.appendChild(pin);
           wrap.appendChild(elevPill);
 
+          let dragged = false;
           wrap.addEventListener('click', (ev) => {
             ev.stopPropagation();
+            if (dragged) {
+              dragged = false;
+              return;
+            }
             if (window.RangeFinderBridge && window.RangeFinderBridge.onPointTapped) {
               window.RangeFinderBridge.onPointTapped(pt.id);
             }
           });
 
-          // Anchor pin center directly onto exact coordinate so line endpoints meet pin center
-          const marker = new maplibregl.Marker({ element: wrap, anchor: 'center', offset: [0, 8] })
+          // Every marker (including Point A) is freely draggable like Google Maps!
+          const marker = new maplibregl.Marker({
+            element: wrap,
+            anchor: 'center',
+            offset: [0, 8],
+            draggable: true
+          })
             .setLngLat([pt.lng, pt.lat])
             .addTo(map);
+
+          marker.on('dragstart', function () {
+            isDraggingMarker = true;
+            dragged = true;
+          });
+
+          marker.on('drag', function () {
+            const ll = marker.getLngLat();
+            pt.lat = ll.lat;
+            pt.lng = ll.lng;
+            renderSvgLines();
+            // Update segment midpoint badges live while dragging
+            for (let si = 0; si < currentPoints.length - 1; si++) {
+              const segM = segmentBadgeObjects[si];
+              if (!segM) continue;
+              const a = currentPoints[si];
+              const b = currentPoints[si + 1];
+              const flat = haversineMeters(a.lat, a.lng, b.lat, b.lng);
+              const dh = (b.elev || 0) - (a.elev || 0);
+              const isSloped = Math.abs(dh) >= 0.05;
+              const slope = Math.hypot(flat, dh);
+              segM.setLngLat([(a.lng + b.lng) / 2, (a.lat + b.lat) / 2]);
+              const el = segM.getElement();
+              if (el) {
+                el.className = 'rf-seg-badge' + (isSloped ? ' sloped' : '');
+                if (isSloped) {
+                  el.innerHTML = 'Datar ' + formatShortDist(flat) +
+                    '<span class="seg-slope">3D ' + formatShortDist(slope) + ' (' + (dh > 0 ? '+' : '') + dh.toFixed(1) + 'm)</span>';
+                } else {
+                  el.textContent = 'Datar ' + formatShortDist(flat);
+                }
+              }
+            }
+          });
+
+          marker.on('dragend', function () {
+            const ll = marker.getLngLat();
+            pt.lat = ll.lat;
+            pt.lng = ll.lng;
+            isDraggingMarker = false;
+            if (window.RangeFinderBridge && window.RangeFinderBridge.onPointMoved) {
+              window.RangeFinderBridge.onPointMoved(pt.id, ll.lat, ll.lng);
+            }
+            // Refresh WebGL GeoJSON line + badges cleanly
+            applyPointsToMap();
+            setTimeout(function () { dragged = false; }, 120);
+          });
+
           markerObjects.push(marker);
         });
 
@@ -606,6 +666,17 @@
       window.rfSetPoints = function (points) {
         currentPoints = Array.isArray(points) ? points : [];
         applyPointsToMap();
+      };
+
+      // Returns exact live camera center JSON so Tambah Titik never uses stale coordinates
+      window.rfGetCenterJson = function () {
+        const c = map.getCenter();
+        return JSON.stringify({
+          lat: c.lat,
+          lng: c.lng,
+          zoom: map.getZoom(),
+          bearing: map.getBearing()
+        });
       };
 
       window.rfSetProvider = function (provider) {

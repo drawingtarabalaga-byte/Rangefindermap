@@ -15,8 +15,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Height
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.ShowChart
 import androidx.compose.material.icons.rounded.Straighten
 import androidx.compose.material.icons.rounded.Terrain
@@ -24,6 +29,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -49,6 +55,7 @@ import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.LaserEmerald
 import com.example.ui.theme.LaserEmeraldTint
 import com.example.ui.theme.ObsidianGlass
+import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.SlopeAmber
 import com.example.ui.theme.SlopeAmberTint
 import java.util.Locale
@@ -62,9 +69,13 @@ fun FloatingDistanceBadge(
     centerLatitude: Double,
     centerLongitude: Double,
     centerDemElevationMeters: Double?,
+    manualSlopeHeightMeters: Double,
     mapMode: MapMode,
     onBadgeClick: () -> Unit,
     onToggleMapMode: () -> Unit,
+    onStepManualHeight: (Double) -> Unit,
+    onOpenManualHeightDialog: () -> Unit,
+    onResetManualHeight: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     // Live preview distance from last placed point to the center crosshair (+)
@@ -80,12 +91,13 @@ fun FloatingDistanceBadge(
             0.0
         }
     }
-    val liveDeltaH = remember(lastPoint, centerDemElevationMeters) {
-        if (lastPoint != null && centerDemElevationMeters != null) {
+    val liveDeltaH = remember(lastPoint, centerDemElevationMeters, manualSlopeHeightMeters) {
+        val base = if (lastPoint != null && centerDemElevationMeters != null) {
             centerDemElevationMeters - lastPoint.elevationMeters
         } else {
             0.0
         }
+        base + manualSlopeHeightMeters
     }
     val liveSlopeMeters = remember(liveFlatMeters, liveDeltaH) {
         DistanceMath.slopeDistanceMeters(liveFlatMeters, liveDeltaH)
@@ -96,6 +108,7 @@ fun FloatingDistanceBadge(
     val (flatNum, flatUnit) = DistanceMath.formatDistanceValue(flatTotal)
     val (slopeNum, slopeUnit) = DistanceMath.formatDistanceValue(slopeTotal)
     val slopeExtraMeters = (slopeTotal - flatTotal).coerceAtLeast(0.0)
+    val hasManualHeight = abs(manualSlopeHeightMeters) >= 0.05
 
     Column(
         modifier = modifier
@@ -113,27 +126,28 @@ fun FloatingDistanceBadge(
                 .fillMaxWidth()
                 .border(
                     width = 1.dp,
-                    color = if (pointCount >= 2 && summary.hasElevationDifference) {
-                        SlopeAmber.copy(alpha = 0.62f)
+                    color = if (hasManualHeight || (pointCount >= 2 && summary.hasElevationDifference)) {
+                        SlopeAmber.copy(alpha = 0.65f)
                     } else {
                         GlassStrokeStrong
                     },
                     shape = RoundedCornerShape(22.dp),
                 )
                 .clip(RoundedCornerShape(22.dp))
-                .clickable(onClick = onBadgeClick)
                 .testTag("floating_distance_badge"),
         ) {
             Column(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             ) {
+                // Top tappable readout row (opens Elevation Profile sheet)
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onBadgeClick),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (pointCount == 0) {
-                        // Clean initial state before first point is placed
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.weight(1f),
@@ -171,7 +185,6 @@ fun FloatingDistanceBadge(
                             }
                         }
                     } else {
-                        // Side-by-side Jarak Datar (Haversine) + Jarak Miring / 3D (Pythagoras)
                         DistanceMetricBox(
                             title = if (pointCount == 1) "Datar → +" else "Jarak Datar",
                             valueNum = flatNum,
@@ -195,7 +208,7 @@ fun FloatingDistanceBadge(
                         )
                     }
 
-                    // Compact 2D / 3D Mode Switcher (48dp touch height)
+                    // Compact 2D / 3D Mode Switcher (48dp touch target)
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(14.dp))
@@ -229,7 +242,132 @@ fun FloatingDistanceBadge(
                     }
                 }
 
-                // Micro-hint when 0 or 1 point
+                // Inline Manual Slope Height Control (always visible right on the main screen!)
+                Spacer(modifier = Modifier.height(7.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(GlassStroke),
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Height,
+                            contentDescription = null,
+                            tint = if (hasManualHeight) SlopeAmber else InkSecondary,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "Tinggi Kemiringan",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (hasManualHeight) SlopeAmber else InkSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        if (hasManualHeight) {
+                            Box(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(ObsidianSurface)
+                                    .border(1.dp, GlassStroke, CircleShape)
+                                    .clickable(onClick = onResetManualHeight)
+                                    .testTag("manual_height_clear_button"),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Reset tinggi manual",
+                                    tint = InkSecondary,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(30.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(ObsidianSurface)
+                                .border(1.dp, GlassStroke, RoundedCornerShape(8.dp))
+                                .clickable { onStepManualHeight(-1.0) }
+                                .testTag("manual_height_minus_button"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Remove,
+                                contentDescription = "Kurangi tinggi 1 meter",
+                                tint = InkPrimary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
+
+                        // Tappable value pill opens numeric keypad dialog for exact input (e.g. 30 m)
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (hasManualHeight) SlopeAmberTint else ObsidianSurface)
+                                .border(
+                                    1.dp,
+                                    if (hasManualHeight) SlopeAmber.copy(alpha = 0.72f) else GlassStrokeStrong,
+                                    RoundedCornerShape(10.dp),
+                                )
+                                .clickable(onClick = onOpenManualHeightDialog)
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .testTag("manual_height_value_button"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            val sign = if (manualSlopeHeightMeters > 0.0) "+" else ""
+                            Text(
+                                text = "$sign${String.format(Locale.US, "%.1f", manualSlopeHeightMeters)} m",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = if (hasManualHeight) SlopeAmber else InkPrimary,
+                                maxLines = 1,
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(30.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(ObsidianSurface)
+                                .border(1.dp, GlassStroke, RoundedCornerShape(8.dp))
+                                .clickable { onStepManualHeight(1.0) }
+                                .testTag("manual_height_plus_button"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "Tambah tinggi 1 meter",
+                                tint = InkPrimary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
+                    }
+                }
+
+                // Compact status / breakdown footer
                 AnimatedVisibility(visible = pointCount < 2) {
                     Text(
                         text = if (pointCount == 0) {
@@ -239,90 +377,66 @@ fun FloatingDistanceBadge(
                         },
                         style = MaterialTheme.typography.bodyMedium.copy(fontSize = 11.sp),
                         color = InkSecondary,
-                        modifier = Modifier.padding(top = 6.dp),
+                        modifier = Modifier.padding(top = 2.dp),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
 
-                // Elevation delta, slope %, angle, and profile button when >= 2 points
                 AnimatedVisibility(visible = pointCount >= 2) {
-                    Column(modifier = Modifier.padding(top = 8.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(1.dp)
-                                .background(GlassStroke),
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onBadgeClick)
+                            .padding(top = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f),
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                if (summary.totalElevationGainMeters > 0.05) {
-                                    Text(
-                                        text = "↑${DistanceMath.formatElevation(summary.totalElevationGainMeters)}m",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = LaserEmerald,
-                                        maxLines = 1,
-                                    )
-                                }
-                                if (summary.totalElevationLossMeters > 0.05) {
-                                    Text(
-                                        text = "↓${DistanceMath.formatElevation(summary.totalElevationLossMeters)}m",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = SlopeAmber,
-                                        maxLines = 1,
-                                    )
-                                }
-                                if (abs(slopeExtraMeters) >= 0.01) {
-                                    Text(
-                                        text = "+${String.format(Locale.US, "%.2f", slopeExtraMeters)}m miring",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = SlopeAmber,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                if (summary.hasElevationDifference) {
-                                    Text(
-                                        text = String.format(Locale.US, "%.1f%%", summary.averageSlopePercent),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = InkPrimary.copy(alpha = 0.85f),
-                                        maxLines = 1,
-                                    )
-                                } else {
-                                    Text(
-                                        text = "Ketuk untuk edit tinggi titik",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = InkSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ShowChart,
-                                    contentDescription = stringResource(R.string.cd_open_profile),
-                                    tint = LaserEmerald,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                                Spacer(modifier = Modifier.width(3.dp))
+                            if (abs(slopeExtraMeters) >= 0.01) {
                                 Text(
-                                    text = stringResource(R.string.label_points_count, pointCount),
+                                    text = "+${String.format(Locale.US, "%.2f", slopeExtraMeters)}m miring",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = LaserEmerald,
+                                    color = SlopeAmber,
                                     maxLines = 1,
                                 )
                             }
+                            if (summary.hasElevationDifference) {
+                                Text(
+                                    text = String.format(Locale.US, "%.1f%%", summary.averageSlopePercent),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = InkPrimary.copy(alpha = 0.85f),
+                                    maxLines = 1,
+                                )
+                            } else {
+                                Text(
+                                    text = "Ketuk untuk profil & edit titik",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = InkSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.ShowChart,
+                                contentDescription = stringResource(R.string.cd_open_profile),
+                                tint = LaserEmerald,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = stringResource(R.string.label_points_count, pointCount),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = LaserEmerald,
+                                maxLines = 1,
+                            )
                         }
                     }
                 }

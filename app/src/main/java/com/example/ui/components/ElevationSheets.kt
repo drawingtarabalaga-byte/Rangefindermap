@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Terrain
 import androidx.compose.material3.AlertDialog
@@ -89,18 +90,47 @@ import java.util.Locale
 fun ElevationEditorDialog(
     editorState: ElevationEditorState,
     onSave: (Long, String) -> Unit,
+    onMoveToCrosshair: (Long) -> Unit,
     onUseDem: (Long) -> Unit,
     onDelete: (Long) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var inputText by remember(editorState.pointId, editorState.initialInput) {
-        mutableStateOf(editorState.initialInput)
+    val hasRef = editorState.referenceElevationMeters != null && editorState.referenceLabel != null
+    var useRelativeMode by remember(editorState.pointId) { mutableStateOf(hasRef) }
+    val initialAbs = remember(editorState.pointId, editorState.initialInput) {
+        editorState.initialInput.trim().replace(',', '.').toDoubleOrNull() ?: 0.0
+    }
+    var inputText by remember(editorState.pointId, editorState.initialInput, useRelativeMode) {
+        val value = if (useRelativeMode && editorState.referenceElevationMeters != null) {
+            initialAbs - editorState.referenceElevationMeters
+        } else {
+            initialAbs
+        }
+        mutableStateOf(String.format(Locale.US, "%.1f", value))
+    }
+
+    val numericInput = inputText.trim().replace(',', '.').toDoubleOrNull() ?: 0.0
+    val previewDeltaH = if (useRelativeMode) {
+        numericInput
+    } else if (editorState.referenceElevationMeters != null) {
+        numericInput - editorState.referenceElevationMeters
+    } else {
+        0.0
+    }
+    val previewAbsElevation = if (useRelativeMode && editorState.referenceElevationMeters != null) {
+        editorState.referenceElevationMeters + numericInput
+    } else {
+        numericInput
     }
 
     fun stepValue(delta: Double) {
         val current = inputText.trim().replace(',', '.').toDoubleOrNull() ?: 0.0
         val next = (current + delta).coerceIn(-500.0, 9500.0)
         inputText = String.format(Locale.US, "%.1f", next)
+    }
+
+    fun commitSave() {
+        onSave(editorState.pointId, String.format(Locale.US, "%.1f", previewAbsElevation))
     }
 
     AlertDialog(
@@ -149,11 +179,70 @@ fun ElevationEditorDialog(
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                // Mode tabs: relative building height (+m from prev point) vs absolute mdpl
+                if (hasRef) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (useRelativeMode) SlopeAmberTint else ObsidianSurface)
+                                .border(
+                                    1.dp,
+                                    if (useRelativeMode) SlopeAmber.copy(alpha = 0.7f) else GlassStroke,
+                                    RoundedCornerShape(10.dp),
+                                )
+                                .clickable { useRelativeMode = true }
+                                .padding(vertical = 9.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "Tinggi dari ${editorState.referenceLabel}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (useRelativeMode) SlopeAmber else InkSecondary,
+                                maxLines = 1,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (!useRelativeMode) HydroCyanTint else ObsidianSurface)
+                                .border(
+                                    1.dp,
+                                    if (!useRelativeMode) HydroCyan.copy(alpha = 0.7f) else GlassStroke,
+                                    RoundedCornerShape(10.dp),
+                                )
+                                .clickable { useRelativeMode = false }
+                                .padding(vertical = 9.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "Tinggi mdpl",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (!useRelativeMode) HydroCyan else InkSecondary,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = inputText,
                     onValueChange = { inputText = it },
-                    label = { Text(stringResource(R.string.hint_elevation_meters)) },
+                    label = {
+                        Text(
+                            if (useRelativeMode && editorState.referenceLabel != null) {
+                                "Beda tinggi / tinggi gedung (m)"
+                            } else {
+                                stringResource(R.string.hint_elevation_meters)
+                            },
+                        )
+                    },
                     suffix = { Text("m", color = SlopeAmber) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(
@@ -161,7 +250,7 @@ fun ElevationEditorDialog(
                         imeAction = ImeAction.Done,
                     ),
                     keyboardActions = KeyboardActions(
-                        onDone = { onSave(editorState.pointId, inputText) },
+                        onDone = { commitSave() },
                     ),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = SlopeAmber,
@@ -177,6 +266,32 @@ fun ElevationEditorDialog(
                         .testTag("elevation_input_field"),
                 )
 
+                // Live straight-line preview when editing Point B+
+                if (editorState.segmentHorizontalMeters != null && editorState.segmentHorizontalMeters > 0.1) {
+                    val flat = editorState.segmentHorizontalMeters
+                    val slope = DistanceMath.slopeDistanceMeters(flat, previewDeltaH)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(LaserEmeraldTint, RoundedCornerShape(12.dp))
+                            .border(1.dp, LaserEmerald.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Datar ${String.format(Locale.US, "%.1f", flat)} m",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = LaserEmerald,
+                        )
+                        Text(
+                            text = "Garis Miring ${String.format(Locale.US, "%.2f", slope)} m",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SlopeAmber,
+                        )
+                    }
+                }
+
                 // Quick precision elevation steppers
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -186,6 +301,36 @@ fun ElevationEditorDialog(
                     StepperChip(label = "-1", onClick = { stepValue(-1.0) }, modifier = Modifier.weight(1f))
                     StepperChip(label = "+1", onClick = { stepValue(1.0) }, modifier = Modifier.weight(1f))
                     StepperChip(label = "+10", onClick = { stepValue(10.0) }, modifier = Modifier.weight(1f))
+                }
+
+                // One-tap move pin to center crosshair (+)
+                if (!editorState.isNewPoint) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(ObsidianSurface)
+                            .border(1.dp, GlassStroke, RoundedCornerShape(12.dp))
+                            .clickable { onMoveToCrosshair(editorState.pointId) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.MyLocation,
+                                contentDescription = null,
+                                tint = LaserEmerald,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Pindahkan ${editorState.label} ke tengah bidik (+)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = InkPrimary,
+                            )
+                        }
+                    }
                 }
 
                 if (editorState.demElevationMeters != null) {
@@ -233,7 +378,7 @@ fun ElevationEditorDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onSave(editorState.pointId, inputText) },
+                onClick = { commitSave() },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = LaserEmerald,
                     contentColor = ObsidianSurface,

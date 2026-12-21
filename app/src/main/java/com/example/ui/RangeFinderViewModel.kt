@@ -60,20 +60,22 @@ class RangeFinderViewModel : ViewModel() {
     }
 
     /**
-     * Adds a point at the exact center crosshair (+) and opens the compact elevation input modal
-     * pre-populated with the real DEM terrain elevation so users can either accept or customize it.
+     * Adds a point at an exact coordinate (queried live from MapLibre when tapping Tambah Titik
+     * so Point A can never get stuck at the initial startup location).
+     * Does NOT block the screen with a modal popup, keeping Google Maps-style effortless flow;
+     * users can drag any point or tap it anytime to edit elevation.
      */
-    fun onAddPointAtCrosshair() {
+    fun onAddPointAt(latitude: Double, longitude: Double, demOverride: Double? = null) {
         val current = _uiState.value
-        val dem = current.centerDemElevationMeters
+        val dem = demOverride ?: current.centerDemElevationMeters
         val initialElevation = dem?.let { ((it * 10.0).roundToInt() / 10.0) } ?: 0.0
         val newIndex = current.points.size
         val label = DistanceMath.pointLabelForIndex(newIndex)
         val newPoint = MeasurePoint(
             id = nextPointId++,
             label = label,
-            latitude = current.centerLatitude,
-            longitude = current.centerLongitude,
+            latitude = latitude,
+            longitude = longitude,
             elevationMeters = initialElevation,
             demElevationMeters = initialElevation.takeIf { dem != null },
             isManualElevation = false,
@@ -81,22 +83,55 @@ class RangeFinderViewModel : ViewModel() {
         val updatedPoints = current.points + newPoint
         _uiState.update {
             it.copy(
+                centerLatitude = latitude,
+                centerLongitude = longitude,
                 points = updatedPoints,
-                summary = DistanceMath.summarize(updatedPoints),
-                editorState = ElevationEditorState(
-                    pointId = newPoint.id,
-                    label = newPoint.label,
-                    latitude = newPoint.latitude,
-                    longitude = newPoint.longitude,
-                    demElevationMeters = dem,
-                    initialInput = if (dem != null) {
-                        String.format(Locale.US, "%.1f", initialElevation)
-                    } else {
-                        "0"
-                    },
-                    isNewPoint = true,
-                ),
+                summary = DistanceMath.summarize(updatedPoints, current.manualSlopeHeightMeters),
                 statusMessage = null,
+            )
+        }
+    }
+
+    fun onAddPointAtCrosshair() {
+        val current = _uiState.value
+        onAddPointAt(current.centerLatitude, current.centerLongitude)
+    }
+
+    /**
+     * Updates a point's position when the user drags it directly on the map.
+     */
+    fun onPointMoved(pointId: Long, latitude: Double, longitude: Double) {
+        _uiState.update { state ->
+            val updated = state.points.map { pt ->
+                if (pt.id == pointId) {
+                    pt.copy(latitude = latitude, longitude = longitude)
+                } else {
+                    pt
+                }
+            }
+            state.copy(
+                points = updated,
+                summary = DistanceMath.summarize(updated, state.manualSlopeHeightMeters),
+            )
+        }
+    }
+
+    /**
+     * Moves any existing point (including Point A) directly to the current center crosshair (+).
+     */
+    fun onMovePointToCrosshair(pointId: Long, latitude: Double, longitude: Double) {
+        _uiState.update { state ->
+            val updated = state.points.map { pt ->
+                if (pt.id == pointId) {
+                    pt.copy(latitude = latitude, longitude = longitude)
+                } else {
+                    pt
+                }
+            }
+            state.copy(
+                points = updated,
+                summary = DistanceMath.summarize(updated, state.manualSlopeHeightMeters),
+                editorState = null,
             )
         }
     }
@@ -105,7 +140,14 @@ class RangeFinderViewModel : ViewModel() {
      * Opens the elevation editor directly for any tapped marker on the map or in the point list.
      */
     fun onOpenPointEditor(pointId: Long) {
-        val point = _uiState.value.points.find { it.id == pointId } ?: return
+        val points = _uiState.value.points
+        val index = points.indexOfFirst { it.id == pointId }
+        if (index == -1) return
+        val point = points[index]
+        val prevPoint = if (index > 0) points[index - 1] else null
+        val segHoriz = prevPoint?.let {
+            DistanceMath.haversineMeters(it.latitude, it.longitude, point.latitude, point.longitude)
+        }
         _uiState.update {
             it.copy(
                 editorState = ElevationEditorState(
@@ -116,6 +158,9 @@ class RangeFinderViewModel : ViewModel() {
                     demElevationMeters = point.demElevationMeters,
                     initialInput = String.format(Locale.US, "%.1f", point.elevationMeters),
                     isNewPoint = false,
+                    referenceLabel = prevPoint?.label,
+                    referenceElevationMeters = prevPoint?.elevationMeters,
+                    segmentHorizontalMeters = segHoriz,
                 ),
             )
         }
@@ -138,7 +183,7 @@ class RangeFinderViewModel : ViewModel() {
             }
             state.copy(
                 points = updated,
-                summary = DistanceMath.summarize(updated),
+                summary = DistanceMath.summarize(updated, state.manualSlopeHeightMeters),
                 editorState = null,
             )
         }
@@ -161,7 +206,7 @@ class RangeFinderViewModel : ViewModel() {
             }
             state.copy(
                 points = updated,
-                summary = DistanceMath.summarize(updated),
+                summary = DistanceMath.summarize(updated, state.manualSlopeHeightMeters),
                 editorState = null,
             )
         }
@@ -174,7 +219,7 @@ class RangeFinderViewModel : ViewModel() {
                 .mapIndexed { idx, pt -> pt.copy(label = DistanceMath.pointLabelForIndex(idx)) }
             state.copy(
                 points = remaining,
-                summary = DistanceMath.summarize(remaining),
+                summary = DistanceMath.summarize(remaining, state.manualSlopeHeightMeters),
                 editorState = null,
                 terrainProfile = if (remaining.size < 2) emptyList() else state.terrainProfile,
             )
@@ -191,7 +236,7 @@ class RangeFinderViewModel : ViewModel() {
             val updated = state.points.dropLast(1)
             state.copy(
                 points = updated,
-                summary = DistanceMath.summarize(updated),
+                summary = DistanceMath.summarize(updated, state.manualSlopeHeightMeters),
                 editorState = null,
                 terrainProfile = if (updated.size < 2) emptyList() else state.terrainProfile,
             )
@@ -200,8 +245,8 @@ class RangeFinderViewModel : ViewModel() {
 
     fun onRequestReset() {
         val current = _uiState.value
-        if (current.points.isEmpty()) return
-        if (current.points.size == 1) {
+        if (current.points.isEmpty() && current.manualSlopeHeightMeters == 0.0) return
+        if (current.points.size <= 1) {
             onConfirmReset()
         } else {
             _uiState.update { it.copy(showResetConfirm = true) }
@@ -216,13 +261,43 @@ class RangeFinderViewModel : ViewModel() {
         _uiState.update {
             it.copy(
                 points = emptyList(),
-                summary = DistanceMath.summarize(emptyList()),
+                manualSlopeHeightMeters = 0.0,
+                summary = DistanceMath.summarize(emptyList(), 0.0),
                 terrainProfile = emptyList(),
                 editorState = null,
                 showResetConfirm = false,
                 showProfileSheet = false,
             )
         }
+    }
+
+    fun onSetManualSlopeHeight(heightMeters: Double) {
+        val clamped = ((heightMeters.coerceIn(-5000.0, 9500.0) * 10.0).roundToInt()) / 10.0
+        _uiState.update { state ->
+            state.copy(
+                manualSlopeHeightMeters = clamped,
+                summary = DistanceMath.summarize(state.points, clamped),
+                showManualHeightDialog = false,
+            )
+        }
+    }
+
+    fun onStepManualSlopeHeight(deltaMeters: Double) {
+        _uiState.update { state ->
+            val next = ((state.manualSlopeHeightMeters + deltaMeters).coerceIn(-5000.0, 9500.0) * 10.0).roundToInt() / 10.0
+            state.copy(
+                manualSlopeHeightMeters = next,
+                summary = DistanceMath.summarize(state.points, next),
+            )
+        }
+    }
+
+    fun onOpenManualHeightDialog() {
+        _uiState.update { it.copy(showManualHeightDialog = true) }
+    }
+
+    fun onDismissManualHeightDialog() {
+        _uiState.update { it.copy(showManualHeightDialog = false) }
     }
 
     fun onToggleMapMode() {
@@ -281,10 +356,44 @@ class RangeFinderViewModel : ViewModel() {
         _uiState.update { it.copy(showProfileSheet = false) }
     }
 
+    fun onOpenSlopeCalculator() {
+        _uiState.update { it.copy(showSlopeCalculator = true) }
+    }
+
+    fun onDismissSlopeCalculator() {
+        _uiState.update { it.copy(showSlopeCalculator = false) }
+    }
+
+    /**
+     * Applies a relative building/target height (Δh) onto the last point relative to the
+     * previous point (e.g. A = ground, B = top of 30m building).
+     */
+    fun onApplyRelativeHeightToLastPoint(deltaHeightMeters: Double) {
+        _uiState.update { state ->
+            if (state.points.size < 2) {
+                return@update state.copy(showSlopeCalculator = false)
+            }
+            val prev = state.points[state.points.lastIndex - 1]
+            val last = state.points.last()
+            val updated = state.points.dropLast(1) + last.copy(
+                elevationMeters = prev.elevationMeters + deltaHeightMeters,
+                isManualElevation = true,
+            )
+            state.copy(
+                points = updated,
+                summary = DistanceMath.summarize(updated),
+                showSlopeCalculator = false,
+            )
+        }
+    }
+
     fun onFlyToLocation(latitude: Double, longitude: Double, zoom: Double = 18.0) {
         _uiState.update {
             it.copy(
                 isLocatingGps = false,
+                centerLatitude = latitude,
+                centerLongitude = longitude,
+                centerZoom = zoom,
                 pendingCameraTarget = CameraTarget(
                     latitude = latitude,
                     longitude = longitude,
@@ -359,7 +468,7 @@ class RangeFinderViewModel : ViewModel() {
             }
             state.copy(
                 points = updated,
-                summary = DistanceMath.summarize(updated),
+                summary = DistanceMath.summarize(updated, state.manualSlopeHeightMeters),
                 editorState = updatedEditor,
             )
         }

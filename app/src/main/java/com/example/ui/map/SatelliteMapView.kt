@@ -95,6 +95,38 @@ class MapEngineController {
         wv.evaluateJavascript("window.rfZoomBy && window.rfZoomBy($delta);", null)
     }
 
+    /**
+     * Queries the exact live camera center directly from MapLibre so dropped points
+     * always match the center crosshair (+) pixel without stale Kotlin state.
+     */
+    fun getLiveCenter(
+        fallbackLat: Double,
+        fallbackLng: Double,
+        onResult: (Double, Double) -> Unit,
+    ) {
+        val wv = webView
+        if (wv == null) {
+            onResult(fallbackLat, fallbackLng)
+            return
+        }
+        wv.evaluateJavascript("window.rfGetCenterJson ? window.rfGetCenterJson() : ''") { raw ->
+            val parsed = runCatching {
+                val cleaned = raw?.trim()?.removeSurrounding("\"")?.replace("\\\"", "\"")
+                    ?: return@runCatching null
+                if (cleaned.isEmpty() || cleaned == "null") return@runCatching null
+                val obj = JSONObject(cleaned)
+                val lat = obj.getDouble("lat")
+                val lng = obj.getDouble("lng")
+                if (lat.isNaN() || lng.isNaN()) null else (lat to lng)
+            }.getOrNull()
+            if (parsed != null) {
+                onResult(parsed.first, parsed.second)
+            } else {
+                onResult(fallbackLat, fallbackLng)
+            }
+        }
+    }
+
     fun requestTerrainProfile(points: List<MeasurePoint>) {
         val wv = webView ?: return
         val arr = JSONArray()
@@ -120,6 +152,7 @@ private class RangeFinderJsBridge(
     private val onCameraMoved: (Double, Double, Double, Double) -> Unit,
     private val onCenterDemElevation: (Double?) -> Unit,
     private val onPointTapped: (Long) -> Unit,
+    private val onPointMoved: (Long, Double, Double) -> Unit,
     private val onDemElevationForPoint: (Long, Double) -> Unit,
     private val onTerrainProfileReady: (List<TerrainProfileSample>) -> Unit,
 ) {
@@ -145,6 +178,15 @@ private class RangeFinderJsBridge(
     @JavascriptInterface
     fun onPointTapped(pointId: Long) {
         mainHandler.post { onPointTapped(pointId) }
+    }
+
+    @JavascriptInterface
+    fun onPointMoved(pointId: Long, lat: Double, lng: Double) {
+        mainHandler.post {
+            if (!lat.isNaN() && !lng.isNaN()) {
+                onPointMoved(pointId, lat, lng)
+            }
+        }
     }
 
     @JavascriptInterface
@@ -194,6 +236,7 @@ fun SatelliteMapView(
     onCameraMoved: (Double, Double, Double, Double) -> Unit,
     onCenterDemElevation: (Double?) -> Unit,
     onPointTapped: (Long) -> Unit,
+    onPointMoved: (Long, Double, Double) -> Unit,
     onDemElevationForPoint: (Long, Double) -> Unit,
     onTerrainProfileReady: (List<TerrainProfileSample>) -> Unit,
     onCameraTargetConsumed: () -> Unit,
@@ -205,6 +248,7 @@ fun SatelliteMapView(
             onCameraMoved = onCameraMoved,
             onCenterDemElevation = onCenterDemElevation,
             onPointTapped = onPointTapped,
+            onPointMoved = onPointMoved,
             onDemElevationForPoint = onDemElevationForPoint,
             onTerrainProfileReady = onTerrainProfileReady,
         )

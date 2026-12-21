@@ -37,6 +37,7 @@ data class MeasurementSummary(
     val totalElevationLossMeters: Double = 0.0,
     val maxSlopePercent: Double = 0.0,
     val averageSlopePercent: Double = 0.0,
+    val manualSlopeHeightMeters: Double = 0.0,
     val hasElevationDifference: Boolean = false,
     val segments: List<SegmentMeasurement> = emptyList(),
 )
@@ -56,6 +57,9 @@ data class ElevationEditorState(
     val demElevationMeters: Double?,
     val initialInput: String,
     val isNewPoint: Boolean,
+    val referenceLabel: String? = null,
+    val referenceElevationMeters: Double? = null,
+    val segmentHorizontalMeters: Double? = null,
 )
 
 data class CameraTarget(
@@ -70,6 +74,8 @@ data class CameraTarget(
 data class RangeFinderUiState(
     val points: List<MeasurePoint> = emptyList(),
     val summary: MeasurementSummary = MeasurementSummary(),
+    val manualSlopeHeightMeters: Double = 0.0,
+    val showManualHeightDialog: Boolean = false,
     val mapMode: MapMode = MapMode.SATELLITE_2D,
     val imageryProvider: ImageryProvider = ImageryProvider.GOOGLE,
     val isWaterFlowEnabled: Boolean = false,
@@ -85,6 +91,7 @@ data class RangeFinderUiState(
     val terrainProfile: List<TerrainProfileSample> = emptyList(),
     val editorState: ElevationEditorState? = null,
     val showProfileSheet: Boolean = false,
+    val showSlopeCalculator: Boolean = false,
     val showResetConfirm: Boolean = false,
     val statusMessage: String? = null,
     val pendingCameraTarget: CameraTarget? = null,
