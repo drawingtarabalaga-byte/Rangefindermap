@@ -21,6 +21,24 @@
       width: 100%;
       height: 100%;
     }
+    /* Subtle sunlit sky horizon tint when Cartoon 3D Simulator mode is active */
+    #sim-sky-overlay {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 2;
+      opacity: 0;
+      transition: opacity 420ms ease;
+      background: linear-gradient(
+        to bottom,
+        rgba(125, 211, 252, 0.62) 0%,
+        rgba(186, 230, 253, 0.24) 18%,
+        rgba(224, 242, 254, 0.0) 36%
+      );
+    }
+    #sim-sky-overlay.active {
+      opacity: 1;
+    }
     /* Crisp SVG overlay guaranteeing lines between points A -> B -> C are always visible */
     #measure-svg {
       position: absolute;
@@ -135,6 +153,7 @@
 </head>
 <body>
   <div id="map"></div>
+  <div id="sim-sky-overlay"></div>
   <svg id="measure-svg" xmlns="http://www.w3.org/2000/svg"></svg>
   <canvas id="water-canvas"></canvas>
   <div id="fallback-banner">
@@ -145,12 +164,16 @@
     (function () {
       const TERRARIUM_URL = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
       const ESRI_SATELLITE_URL = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+      const OPENFREEMAP_TILEJSON = 'https://tiles.openfreemap.org/planet';
       const GOOGLE_SATELLITE_TILES = [
         'https://mt0.google.com/vt/lyrs=s&x={x}&y={y}&z={z}',
         'https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}',
         'https://mt2.google.com/vt/lyrs=s&x={x}&y={y}&z={z}',
         'https://mt3.google.com/vt/lyrs=s&x={x}&y={y}&z={z}'
       ];
+      const SIM_ENTER_ZOOM = 17.6;
+      const SIM_EXIT_ZOOM = 16.9;
+      const SIM_PITCH = 56;
 
       if (typeof maplibregl === 'undefined') {
         document.getElementById('fallback-banner').style.display = 'flex';
@@ -297,6 +320,7 @@
       });
 
       const svgOverlay = document.getElementById('measure-svg');
+      const simSkyOverlay = document.getElementById('sim-sky-overlay');
       const markerObjects = [];
       const segmentBadgeObjects = [];
       let currentMode = '2D';
@@ -306,6 +330,10 @@
       let currentPoints = [];
       let styleReady = false;
       let isDraggingMarker = false;
+      let closeZoomStyle = 'CARTOON_SIM'; // 'CARTOON_SIM' | 'SATELLITE_3D' | 'OFF'
+      let sim3DActive = false;
+      let simLayersInitialized = false;
+      let lastTreeRefreshKey = '';
 
       // Tile cache for real Terrarium DEM elevation sampling & real-time water flow physics
       const tileCache = new Map();
@@ -469,6 +497,525 @@
               'line-width': 4.0
             }
           });
+        }
+      }
+
+      // ============================================================
+      // CARTOON 3D SIMULATOR (DIORAMA BUILDINGS, PARKS, ROADS, TREES)
+      // ============================================================
+      const SIM_LAYER_IDS = [
+        'sim-ground',
+        'sim-landuse-res',
+        'sim-landuse-com',
+        'sim-landuse-pitch',
+        'sim-landcover-sand',
+        'sim-landcover-grass',
+        'sim-landcover-wood',
+        'sim-park-base',
+        'sim-water',
+        'sim-water-outline',
+        'sim-waterway',
+        'sim-roads-casing',
+        'sim-roads-core',
+        'sim-roads-centerline',
+        'sim-wood-canopy-3d',
+        'sim-buildings-3d',
+        'sim-trees-trunk-3d',
+        'sim-trees-crown-low-3d',
+        'sim-trees-crown-top-3d'
+      ];
+
+      function initSimLayers() {
+        if (simLayersInitialized || !styleReady) return;
+        simLayersInitialized = true;
+        try {
+          if (!map.getSource('openfreemap')) {
+            map.addSource('openfreemap', {
+              type: 'vector',
+              url: OPENFREEMAP_TILEJSON
+            });
+          }
+          if (!map.getSource('sim-trees-trunk-src')) {
+            map.addSource('sim-trees-trunk-src', {
+              type: 'geojson',
+              data: { type: 'FeatureCollection', features: [] }
+            });
+          }
+          if (!map.getSource('sim-trees-crown-low-src')) {
+            map.addSource('sim-trees-crown-low-src', {
+              type: 'geojson',
+              data: { type: 'FeatureCollection', features: [] }
+            });
+          }
+          if (!map.getSource('sim-trees-crown-top-src')) {
+            map.addSource('sim-trees-crown-top-src', {
+              type: 'geojson',
+              data: { type: 'FeatureCollection', features: [] }
+            });
+          }
+
+          const beforeId = map.getLayer('measure-line-casing') ? 'measure-line-casing' : undefined;
+          const addSim = function (def) {
+            if (!map.getLayer(def.id)) {
+              if (!def.layout) def.layout = {};
+              def.layout.visibility = sim3DActive ? 'visible' : 'none';
+              map.addLayer(def, beforeId);
+            }
+          };
+
+          // Warm sunlit diorama ground
+          addSim({
+            id: 'sim-ground',
+            type: 'background',
+            paint: { 'background-color': '#DCECC3' }
+          });
+
+          // Residential & commercial pastel zones
+          addSim({
+            id: 'sim-landuse-res',
+            type: 'fill',
+            source: 'openfreemap',
+            'source-layer': 'landuse',
+            filter: ['in', ['get', 'class'], ['literal', ['residential', 'suburb', 'neighbourhood']]],
+            paint: { 'fill-color': '#EFE9D5', 'fill-opacity': 0.92 }
+          });
+          addSim({
+            id: 'sim-landuse-com',
+            type: 'fill',
+            source: 'openfreemap',
+            'source-layer': 'landuse',
+            filter: ['in', ['get', 'class'], ['literal', ['commercial', 'retail', 'industrial', 'hospital', 'school', 'university']]],
+            paint: { 'fill-color': '#DDE7F2', 'fill-opacity': 0.92 }
+          });
+          addSim({
+            id: 'sim-landuse-pitch',
+            type: 'fill',
+            source: 'openfreemap',
+            'source-layer': 'landuse',
+            filter: ['in', ['get', 'class'], ['literal', ['pitch', 'stadium', 'playground', 'track']]],
+            paint: { 'fill-color': '#65C466', 'fill-opacity': 0.95 }
+          });
+
+          // Natural landcover in bright cartoon greens/sands
+          addSim({
+            id: 'sim-landcover-sand',
+            type: 'fill',
+            source: 'openfreemap',
+            'source-layer': 'landcover',
+            filter: ['in', ['get', 'class'], ['literal', ['sand', 'beach']]],
+            paint: { 'fill-color': '#FDE68A', 'fill-opacity': 0.92 }
+          });
+          addSim({
+            id: 'sim-landcover-grass',
+            type: 'fill',
+            source: 'openfreemap',
+            'source-layer': 'landcover',
+            filter: ['in', ['get', 'class'], ['literal', ['grass', 'farmland', 'meadow', 'wetland']]],
+            paint: { 'fill-color': '#9BE078', 'fill-opacity': 0.95 }
+          });
+          addSim({
+            id: 'sim-landcover-wood',
+            type: 'fill',
+            source: 'openfreemap',
+            'source-layer': 'landcover',
+            filter: ['in', ['get', 'class'], ['literal', ['wood', 'forest']]],
+            paint: { 'fill-color': '#56B85D', 'fill-opacity': 0.96 }
+          });
+          addSim({
+            id: 'sim-park-base',
+            type: 'fill',
+            source: 'openfreemap',
+            'source-layer': 'park',
+            paint: { 'fill-color': '#7ED96A', 'fill-opacity': 0.92 }
+          });
+
+          // Cartoon aqua water & rivers
+          addSim({
+            id: 'sim-water',
+            type: 'fill',
+            source: 'openfreemap',
+            'source-layer': 'water',
+            paint: { 'fill-color': '#38BDF8', 'fill-opacity': 0.98 }
+          });
+          addSim({
+            id: 'sim-water-outline',
+            type: 'line',
+            source: 'openfreemap',
+            'source-layer': 'water',
+            paint: { 'line-color': '#0284C7', 'line-width': 2.0, 'line-opacity': 0.55 }
+          });
+          addSim({
+            id: 'sim-waterway',
+            type: 'line',
+            source: 'openfreemap',
+            'source-layer': 'waterway',
+            layout: { 'line-cap': 'round', 'line-join': 'round' },
+            paint: {
+              'line-color': '#38BDF8',
+              'line-width': ['interpolate', ['linear'], ['zoom'], 14, 2, 18, 9, 21, 18]
+            }
+          });
+
+          // Toy-town roads with sidewalk casing (zero labels!)
+          addSim({
+            id: 'sim-roads-casing',
+            type: 'line',
+            source: 'openfreemap',
+            'source-layer': 'transportation',
+            layout: { 'line-cap': 'round', 'line-join': 'round' },
+            paint: {
+              'line-color': '#CBD5E1',
+              'line-width': [
+                'interpolate', ['linear'], ['zoom'],
+                15, ['match', ['get', 'class'], ['motorway', 'trunk', 'primary'], 9, ['secondary', 'tertiary'], 6, ['minor', 'service'], 3.5, 2],
+                18, ['match', ['get', 'class'], ['motorway', 'trunk', 'primary'], 28, ['secondary', 'tertiary'], 20, ['minor', 'service'], 13, 6],
+                21, ['match', ['get', 'class'], ['motorway', 'trunk', 'primary'], 64, ['secondary', 'tertiary'], 46, ['minor', 'service'], 28, 12]
+              ]
+            }
+          });
+          addSim({
+            id: 'sim-roads-core',
+            type: 'line',
+            source: 'openfreemap',
+            'source-layer': 'transportation',
+            layout: { 'line-cap': 'round', 'line-join': 'round' },
+            paint: {
+              'line-color': [
+                'match', ['get', 'class'],
+                ['path', 'footway', 'track'], '#FDE68A',
+                ['motorway', 'trunk', 'primary'], '#475569',
+                '#64748B'
+              ],
+              'line-width': [
+                'interpolate', ['linear'], ['zoom'],
+                15, ['match', ['get', 'class'], ['motorway', 'trunk', 'primary'], 6.5, ['secondary', 'tertiary'], 4.2, ['minor', 'service'], 2.2, 1.2],
+                18, ['match', ['get', 'class'], ['motorway', 'trunk', 'primary'], 22, ['secondary', 'tertiary'], 15, ['minor', 'service'], 9.5, 4],
+                21, ['match', ['get', 'class'], ['motorway', 'trunk', 'primary'], 52, ['secondary', 'tertiary'], 36, ['minor', 'service'], 22, 8]
+              ]
+            }
+          });
+          addSim({
+            id: 'sim-roads-centerline',
+            type: 'line',
+            source: 'openfreemap',
+            'source-layer': 'transportation',
+            filter: ['in', ['get', 'class'], ['literal', ['motorway', 'trunk', 'primary', 'secondary', 'tertiary']]],
+            paint: {
+              'line-color': '#F8FAFC',
+              'line-opacity': 0.72,
+              'line-dasharray': [2.5, 2.5],
+              'line-width': ['interpolate', ['linear'], ['zoom'], 16, 1.0, 19, 2.4, 21, 3.6]
+            }
+          });
+
+          // Soft extruded forest volume so wooded hills immediately look 3D
+          addSim({
+            id: 'sim-wood-canopy-3d',
+            type: 'fill-extrusion',
+            source: 'openfreemap',
+            'source-layer': 'landcover',
+            filter: ['in', ['get', 'class'], ['literal', ['wood', 'forest']]],
+            paint: {
+              'fill-extrusion-color': '#43A047',
+              'fill-extrusion-height': 4.2,
+              'fill-extrusion-base': 0,
+              'fill-extrusion-opacity': 0.65,
+              'fill-extrusion-vertical-gradient': true
+            }
+          });
+
+          // 3D Cartoon Houses & Buildings from OpenStreetMap (with cozy varied diorama colors)
+          addSim({
+            id: 'sim-buildings-3d',
+            type: 'fill-extrusion',
+            source: 'openfreemap',
+            'source-layer': 'building',
+            minzoom: 14,
+            filter: ['!=', ['get', 'hide_3d'], true],
+            paint: {
+              'fill-extrusion-color': [
+                'case',
+                ['>=', ['coalesce', ['get', 'render_height'], 6.5], 24], '#7DD3FC',
+                ['>=', ['coalesce', ['get', 'render_height'], 6.5], 12], '#BAE6FD',
+                [
+                  'match', ['%', ['to-number', ['id'], 0], 5],
+                  0, '#FEF3C7',
+                  1, '#FED7AA',
+                  2, '#F1F5F9',
+                  3, '#FCE7F3',
+                  '#D1FAE5'
+                ]
+              ],
+              'fill-extrusion-height': [
+                'max', 4.5, ['coalesce', ['get', 'render_height'], 6.5]
+              ],
+              'fill-extrusion-base': [
+                'coalesce', ['get', 'render_min_height'], 0
+              ],
+              'fill-extrusion-opacity': 0.96,
+              'fill-extrusion-vertical-gradient': true
+            }
+          });
+
+          // Procedural low-poly 3D trees on parks, grass & wooded areas
+          addSim({
+            id: 'sim-trees-trunk-3d',
+            type: 'fill-extrusion',
+            source: 'sim-trees-trunk-src',
+            paint: {
+              'fill-extrusion-color': '#78350F',
+              'fill-extrusion-height': ['get', 'h'],
+              'fill-extrusion-base': 0,
+              'fill-extrusion-opacity': 0.96
+            }
+          });
+          addSim({
+            id: 'sim-trees-crown-low-3d',
+            type: 'fill-extrusion',
+            source: 'sim-trees-crown-low-src',
+            paint: {
+              'fill-extrusion-color': ['get', 'c'],
+              'fill-extrusion-height': ['get', 'h'],
+              'fill-extrusion-base': ['get', 'b'],
+              'fill-extrusion-opacity': 0.96,
+              'fill-extrusion-vertical-gradient': true
+            }
+          });
+          addSim({
+            id: 'sim-trees-crown-top-3d',
+            type: 'fill-extrusion',
+            source: 'sim-trees-crown-top-src',
+            paint: {
+              'fill-extrusion-color': ['get', 'c'],
+              'fill-extrusion-height': ['get', 'h'],
+              'fill-extrusion-base': ['get', 'b'],
+              'fill-extrusion-opacity': 0.98,
+              'fill-extrusion-vertical-gradient': true
+            }
+          });
+
+          // Opsi 2: Translucent architectural 3D buildings rendered directly over real Satellite imagery
+          if (!map.getLayer('sat-buildings-3d')) {
+            map.addLayer({
+              id: 'sat-buildings-3d',
+              type: 'fill-extrusion',
+              source: 'openfreemap',
+              'source-layer': 'building',
+              minzoom: 14,
+              filter: ['!=', ['get', 'hide_3d'], true],
+              layout: {
+                visibility: (sim3DActive && closeZoomStyle === 'SATELLITE_3D') ? 'visible' : 'none'
+              },
+              paint: {
+                'fill-extrusion-color': [
+                  'case',
+                  ['>=', ['coalesce', ['get', 'render_height'], 6.5], 24], '#38BDF8',
+                  ['>=', ['coalesce', ['get', 'render_height'], 6.5], 12], '#BAE6FD',
+                  '#E2E8F0'
+                ],
+                'fill-extrusion-height': [
+                  'max', 4.5, ['coalesce', ['get', 'render_height'], 6.5]
+                ],
+                'fill-extrusion-base': [
+                  'coalesce', ['get', 'render_min_height'], 0
+                ],
+                'fill-extrusion-opacity': 0.72,
+                'fill-extrusion-vertical-gradient': true
+              }
+            }, beforeId);
+          }
+        } catch (e) {
+          console.warn('Sim3D init error:', e);
+        }
+      }
+
+      function seededHash(ix, iy) {
+        const s = Math.sin(ix * 127.1 + iy * 311.7) * 43758.5453123;
+        return s - Math.floor(s);
+      }
+
+      function octagonPolygon(lat, lng, radiusMeters) {
+        const latDeg = radiusMeters / 111320;
+        const lngDeg = radiusMeters / (111320 * Math.max(0.2, Math.cos(lat * Math.PI / 180)));
+        const ring = [];
+        for (let i = 0; i < 8; i++) {
+          const ang = (i / 8) * Math.PI * 2;
+          ring.push([lng + Math.cos(ang) * lngDeg, lat + Math.sin(ang) * latDeg]);
+        }
+        ring.push(ring[0]);
+        return ring;
+      }
+
+      function refreshSimTrees() {
+        if (!sim3DActive || closeZoomStyle !== 'CARTOON_SIM' || !simLayersInitialized) return;
+        const center = map.getCenter();
+        const zoom = map.getZoom();
+        if (zoom < 16.5) return;
+
+        const key = center.lat.toFixed(4) + ',' + center.lng.toFixed(4) + ',' + zoom.toFixed(1);
+        if (key === lastTreeRefreshKey) return;
+        lastTreeRefreshKey = key;
+
+        try {
+          const bounds = map.getBounds();
+          const stepDeg = 0.00024; // ~26m spacing
+          const minLat = Math.floor(bounds.getSouth() / stepDeg) * stepDeg;
+          const maxLat = Math.ceil(bounds.getNorth() / stepDeg) * stepDeg;
+          const minLng = Math.floor(bounds.getWest() / stepDeg) * stepDeg;
+          const maxLng = Math.ceil(bounds.getEast() / stepDeg) * stepDeg;
+
+          const trunks = [];
+          const crownsLow = [];
+          const crownsTop = [];
+          const lowPalette = ['#15803D', '#16A34A', '#1E8E3E', '#2E7D32'];
+          const topPalette = ['#4ADE80', '#22C55E', '#66BB6A', '#86EFAC'];
+          const greenQueryLayers = ['sim-landcover-wood', 'sim-landcover-grass', 'sim-park-base'].filter(id => map.getLayer(id));
+          const blockQueryLayers = ['sim-buildings-3d', 'sim-water', 'sim-roads-core'].filter(id => map.getLayer(id));
+          if (greenQueryLayers.length === 0) return;
+
+          const w = window.innerWidth;
+          const h = window.innerHeight;
+          let count = 0;
+          const maxTrees = 95;
+
+          for (let lat = minLat; lat <= maxLat && count < maxTrees; lat += stepDeg) {
+            for (let lng = minLng; lng <= maxLng && count < maxTrees; lng += stepDeg) {
+              const ix = Math.round(lat / stepDeg);
+              const iy = Math.round(lng / stepDeg);
+              const h1 = seededHash(ix, iy);
+              if (h1 < 0.32) continue;
+
+              const jLat = lat + (seededHash(ix + 7, iy + 3) - 0.5) * stepDeg * 0.72;
+              const jLng = lng + (seededHash(ix + 11, iy + 19) - 0.5) * stepDeg * 0.72;
+              const pt = map.project([jLng, jLat]);
+              if (pt.x < -10 || pt.x > w + 10 || pt.y < -10 || pt.y > h + 10) continue;
+
+              const onGreen = map.queryRenderedFeatures([pt.x, pt.y], { layers: greenQueryLayers });
+              if (!onGreen || onGreen.length === 0) continue;
+
+              if (blockQueryLayers.length > 0) {
+                const blocked = map.queryRenderedFeatures([pt.x, pt.y], { layers: blockQueryLayers });
+                if (blocked && blocked.length > 0) continue;
+              }
+
+              const scale = 0.8 + seededHash(ix + 31, iy + 29) * 0.65;
+              const trunkH = 3.2 * scale;
+              const palIdx = Math.floor(seededHash(ix + 5, iy + 13) * lowPalette.length);
+
+              trunks.push({
+                type: 'Feature',
+                properties: { h: trunkH + 0.6 },
+                geometry: { type: 'Polygon', coordinates: [octagonPolygon(jLat, jLng, 0.75 * scale)] }
+              });
+              crownsLow.push({
+                type: 'Feature',
+                properties: { b: trunkH - 0.4, h: trunkH + 4.2 * scale, c: lowPalette[palIdx] },
+                geometry: { type: 'Polygon', coordinates: [octagonPolygon(jLat, jLng, 3.8 * scale)] }
+              });
+              crownsTop.push({
+                type: 'Feature',
+                properties: { b: trunkH + 3.4 * scale, h: trunkH + 6.8 * scale, c: topPalette[palIdx] },
+                geometry: { type: 'Polygon', coordinates: [octagonPolygon(jLat, jLng, 2.3 * scale)] }
+              });
+              count++;
+            }
+          }
+
+          const trunkSrc = map.getSource('sim-trees-trunk-src');
+          const lowSrc = map.getSource('sim-trees-crown-low-src');
+          const topSrc = map.getSource('sim-trees-crown-top-src');
+          if (trunkSrc) trunkSrc.setData({ type: 'FeatureCollection', features: trunks });
+          if (lowSrc) lowSrc.setData({ type: 'FeatureCollection', features: crownsLow });
+          if (topSrc) topSrc.setData({ type: 'FeatureCollection', features: crownsTop });
+        } catch (e) {
+          // Safely ignore if vector tiles are still loading
+        }
+      }
+
+      function applySim3DState(active, animatePitch) {
+        const effectiveActive = !!active && closeZoomStyle !== 'OFF';
+        const isCartoon = effectiveActive && closeZoomStyle === 'CARTOON_SIM';
+        const isSat3D = effectiveActive && closeZoomStyle === 'SATELLITE_3D';
+
+        sim3DActive = effectiveActive;
+        initSimLayers();
+
+        if (simSkyOverlay) {
+          if (isCartoon) simSkyOverlay.classList.add('active');
+          else simSkyOverlay.classList.remove('active');
+        }
+
+        if (styleReady) {
+          // Opsi 1: Cartoon 3D Simulator layers
+          SIM_LAYER_IDS.forEach(function (id) {
+            if (map.getLayer(id)) {
+              map.setLayoutProperty(id, 'visibility', isCartoon ? 'visible' : 'none');
+            }
+          });
+
+          // Opsi 2: Translucent 3D buildings directly over Satellite imagery
+          if (map.getLayer('sat-buildings-3d')) {
+            map.setLayoutProperty('sat-buildings-3d', 'visibility', isSat3D ? 'visible' : 'none');
+          }
+
+          // Keep real Satellite visible in normal mode AND in SATELLITE_3D (Opsi 2)
+          const showSatellite = !isCartoon;
+          const showGoogle = showSatellite && currentProvider === 'GOOGLE';
+          const showEsri = showSatellite && currentProvider === 'ESRI';
+          if (map.getLayer('google-base')) {
+            map.setLayoutProperty('google-base', 'visibility', showGoogle ? 'visible' : 'none');
+          }
+          if (map.getLayer('esri-base')) {
+            map.setLayoutProperty('esri-base', 'visibility', showEsri ? 'visible' : 'none');
+          }
+          if (map.getLayer('terrain-hillshade')) {
+            map.setLayoutProperty('terrain-hillshade', 'visibility', (!isCartoon && currentMode === '3D') ? 'visible' : 'none');
+          }
+
+          if (isCartoon) {
+            map.setLight({
+              anchor: 'viewport',
+              color: '#FFFBEB',
+              intensity: 0.45,
+              position: [1.3, 200, 42]
+            });
+            lastTreeRefreshKey = '';
+            setTimeout(refreshSimTrees, 260);
+            if (animatePitch) {
+              map.easeTo({ pitch: Math.max(SIM_PITCH, map.getPitch()), duration: 600 });
+            }
+          } else if (isSat3D) {
+            map.setLight({
+              anchor: 'viewport',
+              color: '#F0F9FF',
+              intensity: 0.48,
+              position: [1.25, 205, 38]
+            });
+            if (animatePitch) {
+              map.easeTo({ pitch: Math.max(54, map.getPitch()), duration: 600 });
+            }
+          } else {
+            map.setLight({ anchor: 'viewport', color: '#FFFFFF', intensity: 0.2, position: [1.15, 210, 30] });
+            if (animatePitch) {
+              const targetPitch = (currentMode === '3D') ? Math.max(58, map.getPitch()) : 0;
+              map.easeTo({ pitch: targetPitch, duration: 500 });
+            }
+          }
+        }
+
+        if (window.RangeFinderBridge && window.RangeFinderBridge.onSimModeChanged) {
+          window.RangeFinderBridge.onSimModeChanged(sim3DActive);
+        }
+        renderSvgLines();
+      }
+
+      function evaluateAutoSim3D() {
+        if (!styleReady || closeZoomStyle === 'OFF') return;
+        const z = map.getZoom();
+        if (!sim3DActive && z >= SIM_ENTER_ZOOM) {
+          applySim3DState(true, true);
+        } else if (sim3DActive && z < SIM_EXIT_ZOOM) {
+          applySim3DState(false, true);
         }
       }
 
@@ -681,7 +1228,8 @@
 
       window.rfSetProvider = function (provider) {
         currentProvider = (provider === 'ESRI') ? 'ESRI' : 'GOOGLE';
-        if (!styleReady) return;
+        const isCartoon = sim3DActive && closeZoomStyle === 'CARTOON_SIM';
+        if (!styleReady || isCartoon) return;
         const showGoogle = currentProvider === 'GOOGLE';
         if (map.getLayer('google-base')) {
           map.setLayoutProperty('google-base', 'visibility', showGoogle ? 'visible' : 'none');
@@ -689,6 +1237,30 @@
         if (map.getLayer('esri-base')) {
           map.setLayoutProperty('esri-base', 'visibility', showGoogle ? 'none' : 'visible');
         }
+      };
+
+      window.rfSetCloseZoomStyle = function (styleCode) {
+        const next = (styleCode === 'SATELLITE_3D' || styleCode === 'OFF') ? styleCode : 'CARTOON_SIM';
+        closeZoomStyle = next;
+        if (!styleReady) return;
+        if (next === 'OFF') {
+          applySim3DState(false, true);
+        } else if (sim3DActive || map.getZoom() >= SIM_ENTER_ZOOM) {
+          applySim3DState(true, false);
+        } else {
+          applySim3DState(false, false);
+        }
+      };
+
+      window.rfEnterCloseZoomNow = function (styleCode) {
+        const next = (styleCode === 'SATELLITE_3D') ? 'SATELLITE_3D' : 'CARTOON_SIM';
+        closeZoomStyle = next;
+        if (!styleReady) return;
+        const targetPitch = (next === 'SATELLITE_3D') ? 54 : SIM_PITCH;
+        if (map.getZoom() < SIM_ENTER_ZOOM) {
+          map.easeTo({ zoom: 18.2, pitch: targetPitch, duration: 750 });
+        }
+        applySim3DState(true, true);
       };
 
       window.rfFetchElevationForPoint = async function (pointId, lat, lng) {
@@ -706,7 +1278,7 @@
         if (mode === '3D') {
           map.setTerrain({ source: 'terrain-dem', exaggeration: currentExaggeration });
           if (map.getLayer('terrain-hillshade')) {
-            map.setLayoutProperty('terrain-hillshade', 'visibility', 'visible');
+            map.setLayoutProperty('terrain-hillshade', 'visibility', sim3DActive ? 'none' : 'visible');
           }
           map.easeTo({ pitch: Math.max(58, map.getPitch()), duration: 650 });
         } else {
@@ -714,7 +1286,9 @@
           if (map.getLayer('terrain-hillshade')) {
             map.setLayoutProperty('terrain-hillshade', 'visibility', 'none');
           }
-          map.easeTo({ pitch: 0, duration: 500 });
+          if (!sim3DActive) {
+            map.easeTo({ pitch: 0, duration: 500 });
+          }
         }
         renderSvgLines();
       };
@@ -955,10 +1529,12 @@
         if (styleReady) return;
         styleReady = true;
         setupMeasurementLayers();
+        initSimLayers();
         window.rfSetProvider(currentProvider);
         applyPointsToMap();
         notifyCamera();
         updateCenterElevation();
+        evaluateAutoSim3D();
         if (window.RangeFinderBridge && window.RangeFinderBridge.onMapReady) {
           window.RangeFinderBridge.onMapReady();
         }
@@ -975,6 +1551,7 @@
             rafCameraPending = false;
             notifyCamera();
             renderSvgLines();
+            evaluateAutoSim3D();
           });
         }
       });
@@ -982,9 +1559,21 @@
       map.on('moveend', function () {
         notifyCamera();
         renderSvgLines();
+        evaluateAutoSim3D();
+        if (sim3DActive && closeZoomStyle === 'CARTOON_SIM') {
+          refreshSimTrees();
+        }
         updateCenterElevation();
         if (waterFlowActive) {
           prepareDemTilesForViewport();
+        }
+      });
+
+      // Refresh procedural trees cleanly as vector tiles arrive
+      map.on('sourcedata', function (e) {
+        if (sim3DActive && closeZoomStyle === 'CARTOON_SIM' && e && e.sourceId === 'openfreemap' && e.isSourceLoaded) {
+          lastTreeRefreshKey = '';
+          refreshSimTrees();
         }
       });
 

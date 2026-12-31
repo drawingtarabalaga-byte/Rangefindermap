@@ -10,6 +10,12 @@ enum class ImageryProvider {
     ESRI,
 }
 
+enum class CloseZoomStyle {
+    OFF,
+    CARTOON_SIM,
+    SATELLITE_3D,
+}
+
 data class MeasurePoint(
     val id: Long,
     val label: String,
@@ -78,6 +84,9 @@ data class RangeFinderUiState(
     val showManualHeightDialog: Boolean = false,
     val mapMode: MapMode = MapMode.SATELLITE_2D,
     val imageryProvider: ImageryProvider = ImageryProvider.GOOGLE,
+    val closeZoomStyle: CloseZoomStyle = CloseZoomStyle.CARTOON_SIM,
+    val isSim3DActive: Boolean = false,
+    val showCloseZoomDialog: Boolean = false,
     val isWaterFlowEnabled: Boolean = false,
     val terrainExaggeration: Double = 1.5,
     val centerLatitude: Double = -6.9175,

@@ -3,6 +3,7 @@ package com.example.ui
 import androidx.lifecycle.ViewModel
 import com.example.math.DistanceMath
 import com.example.model.CameraTarget
+import com.example.model.CloseZoomStyle
 import com.example.model.ElevationEditorState
 import com.example.model.ImageryProvider
 import com.example.model.MapMode
@@ -323,6 +324,29 @@ class RangeFinderViewModel : ViewModel() {
             }
             state.copy(imageryProvider = next)
         }
+    }
+
+    fun onSimModeChanged(isActive: Boolean) {
+        _uiState.update { state ->
+            state.copy(isSim3DActive = isActive)
+        }
+    }
+
+    fun onSelectCloseZoomStyle(style: CloseZoomStyle) {
+        _uiState.update { state ->
+            state.copy(
+                closeZoomStyle = style,
+                showCloseZoomDialog = false,
+            )
+        }
+    }
+
+    fun onOpenCloseZoomDialog() {
+        _uiState.update { it.copy(showCloseZoomDialog = true) }
+    }
+
+    fun onDismissCloseZoomDialog() {
+        _uiState.update { it.copy(showCloseZoomDialog = false) }
     }
 
     fun onToggleWaterFlow() {

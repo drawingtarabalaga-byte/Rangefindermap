@@ -33,11 +33,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddLocationAlt
+import androidx.compose.material.icons.rounded.Apartment
 import androidx.compose.material.icons.rounded.ChangeHistory
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.ViewInAr
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -50,6 +52,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -82,8 +85,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
 import com.example.location.CompassSensorHelper
 import com.example.location.GpsLocationHelper
+import com.example.model.CloseZoomStyle
 import com.example.model.ImageryProvider
 import com.example.model.MapMode
+import com.example.ui.components.CloseZoomStyleDialog
 import com.example.ui.components.CompassPill
 import com.example.ui.components.CompassRoseCard
 import com.example.ui.components.CrosshairOverlay
@@ -151,13 +156,16 @@ fun RangeFinderScreen(
     val msgGpsUnavailable = stringResource(R.string.msg_gps_unavailable)
     val msgWaterOn = stringResource(R.string.msg_water_flow_on)
     val msgWaterOff = stringResource(R.string.msg_water_flow_off)
+    val msgSimOn = stringResource(R.string.msg_sim_3d_on)
+    val msgSat3dOn = stringResource(R.string.msg_sat_3d_on)
+    val msgSimOff = stringResource(R.string.msg_sim_3d_off)
 
     fun fetchAndCenterGps() {
         viewModel.onSetLocatingGps(true)
         scope.launch {
             val location = gpsHelper.getCurrentLocation()
             if (location != null) {
-                viewModel.onFlyToLocation(location.latitude, location.longitude, zoom = 18.5)
+                viewModel.onFlyToLocation(location.latitude, location.longitude, zoom = 17.2)
             } else {
                 viewModel.onSetLocatingGps(false)
                 viewModel.onShowMessage(msgGpsUnavailable)
@@ -237,6 +245,7 @@ fun RangeFinderScreen(
             points = uiState.points,
             mapMode = uiState.mapMode,
             imageryProvider = uiState.imageryProvider,
+            closeZoomStyle = uiState.closeZoomStyle,
             terrainExaggeration = uiState.terrainExaggeration,
             isWaterFlowEnabled = uiState.isWaterFlowEnabled,
             isMapReady = uiState.isMapReady,
@@ -249,6 +258,7 @@ fun RangeFinderScreen(
             onPointMoved = viewModel::onPointMoved,
             onDemElevationForPoint = viewModel::onDemElevationForPoint,
             onTerrainProfileReady = viewModel::onTerrainProfileReceived,
+            onSimModeChanged = viewModel::onSimModeChanged,
             onCameraTargetConsumed = viewModel::onConsumeCameraTarget,
             modifier = Modifier.fillMaxSize(),
         )
@@ -294,12 +304,13 @@ fun RangeFinderScreen(
                 },
             )
 
-            Box(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 560.dp)
-                    .padding(start = 14.dp, top = 8.dp),
-                contentAlignment = Alignment.CenterStart,
+                    .padding(start = 14.dp, end = 14.dp, top = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 CompassPill(
                     reading = compassReading,
@@ -309,6 +320,50 @@ fun RangeFinderScreen(
                         showCompassCard = !showCompassCard
                     },
                 )
+
+                AnimatedVisibility(
+                    visible = uiState.isSim3DActive && uiState.closeZoomStyle != CloseZoomStyle.OFF,
+                    enter = fadeIn() + scaleIn(initialScale = 0.9f),
+                    exit = fadeOut() + scaleOut(targetScale = 0.9f),
+                ) {
+                    val isSat3d = uiState.closeZoomStyle == CloseZoomStyle.SATELLITE_3D
+                    val badgeAccent = if (isSat3d) HydroCyan else LaserEmerald
+                    Surface(
+                        color = ObsidianGlass,
+                        shape = RoundedCornerShape(999.dp),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .border(1.dp, badgeAccent.copy(alpha = 0.8f), RoundedCornerShape(999.dp))
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                viewModel.onOpenCloseZoomDialog()
+                            }
+                            .testTag("sim_3d_active_badge"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = if (isSat3d) Icons.Rounded.Apartment else Icons.Rounded.ViewInAr,
+                                contentDescription = null,
+                                tint = badgeAccent,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = stringResource(
+                                    if (isSat3d) R.string.label_sat_3d_active else R.string.label_sim_3d_active,
+                                ),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = badgeAccent,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -326,6 +381,7 @@ fun RangeFinderScreen(
                 shape = RoundedCornerShape(14.dp),
                 shadowElevation = 6.dp,
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .border(
                         1.dp,
                         if (uiState.imageryProvider == ImageryProvider.GOOGLE) LaserEmerald.copy(alpha = 0.6f) else HydroCyan.copy(alpha = 0.6f),
@@ -346,6 +402,67 @@ fun RangeFinderScreen(
                         text = if (uiState.imageryProvider == ImageryProvider.GOOGLE) "G-Sat" else "Esri",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = if (uiState.imageryProvider == ImageryProvider.GOOGLE) LaserEmerald else HydroCyan,
+                    )
+                }
+            }
+
+            // Close-zoom 3D style picker button (Opsi 1 Cartoon Sim, Opsi 2 Satellite + 3D, or Off)
+            val styleAccent = when (uiState.closeZoomStyle) {
+                CloseZoomStyle.CARTOON_SIM -> if (uiState.isSim3DActive) LaserEmerald else SlopeAmber
+                CloseZoomStyle.SATELLITE_3D -> if (uiState.isSim3DActive) HydroCyan else SlopeAmber
+                CloseZoomStyle.OFF -> InkSecondary
+            }
+            val styleBg = when {
+                uiState.isSim3DActive && uiState.closeZoomStyle == CloseZoomStyle.CARTOON_SIM -> LaserEmerald.copy(alpha = 0.22f)
+                uiState.isSim3DActive && uiState.closeZoomStyle == CloseZoomStyle.SATELLITE_3D -> HydroCyan.copy(alpha = 0.22f)
+                else -> ObsidianGlass
+            }
+            val styleLabelRes = when (uiState.closeZoomStyle) {
+                CloseZoomStyle.CARTOON_SIM -> R.string.label_sim_3d_short
+                CloseZoomStyle.SATELLITE_3D -> R.string.label_sat_3d_short
+                CloseZoomStyle.OFF -> R.string.label_sat_only_short
+            }
+            val styleIcon = when (uiState.closeZoomStyle) {
+                CloseZoomStyle.SATELLITE_3D -> Icons.Rounded.Apartment
+                else -> Icons.Rounded.ViewInAr
+            }
+            Surface(
+                color = styleBg,
+                shape = RoundedCornerShape(14.dp),
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .border(
+                        1.dp,
+                        if (uiState.isSim3DActive) styleAccent else styleAccent.copy(alpha = 0.55f),
+                        RoundedCornerShape(14.dp),
+                    )
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        viewModel.onOpenCloseZoomDialog()
+                    }
+                    .testTag("sim_3d_toggle_button"),
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Icon(
+                        imageVector = styleIcon,
+                        contentDescription = stringResource(R.string.cd_toggle_sim_3d),
+                        tint = styleAccent,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.height(1.dp))
+                    Text(
+                        text = stringResource(styleLabelRes),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.5.sp,
+                        ),
+                        color = styleAccent,
+                        maxLines = 1,
                     )
                 }
             }
@@ -634,6 +751,31 @@ fun RangeFinderScreen(
                 .navigationBarsPadding()
                 .padding(bottom = 156.dp),
         )
+
+        // Close-zoom 3D style picker dialog (Opsi 1 Cartoon Sim, Opsi 2 Satellite + 3D, or Off)
+        if (uiState.showCloseZoomDialog) {
+            CloseZoomStyleDialog(
+                selectedStyle = uiState.closeZoomStyle,
+                onSelectStyle = { style ->
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    viewModel.onSelectCloseZoomStyle(style)
+                    when (style) {
+                        CloseZoomStyle.CARTOON_SIM -> {
+                            mapController.enterCloseZoomNow(style)
+                            viewModel.onShowMessage(msgSimOn)
+                        }
+                        CloseZoomStyle.SATELLITE_3D -> {
+                            mapController.enterCloseZoomNow(style)
+                            viewModel.onShowMessage(msgSat3dOn)
+                        }
+                        CloseZoomStyle.OFF -> {
+                            viewModel.onShowMessage(msgSimOff)
+                        }
+                    }
+                },
+                onDismiss = viewModel::onDismissCloseZoomDialog,
+            )
+        }
 
         // Manual Elevation Input / Direct Marker Edit Dialog
         uiState.editorState?.let { editor ->

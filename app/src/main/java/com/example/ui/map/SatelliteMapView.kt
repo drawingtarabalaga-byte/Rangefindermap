@@ -16,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.model.CameraTarget
+import com.example.model.CloseZoomStyle
 import com.example.model.ImageryProvider
 import com.example.model.MapMode
 import com.example.model.MeasurePoint
@@ -77,6 +78,16 @@ class MapEngineController {
     fun syncWaterFlow(enabled: Boolean) {
         val wv = webView ?: return
         wv.evaluateJavascript("window.rfSetWaterFlow && window.rfSetWaterFlow($enabled);", null)
+    }
+
+    fun syncCloseZoomStyle(style: CloseZoomStyle) {
+        val wv = webView ?: return
+        wv.evaluateJavascript("window.rfSetCloseZoomStyle && window.rfSetCloseZoomStyle('${style.name}');", null)
+    }
+
+    fun enterCloseZoomNow(style: CloseZoomStyle) {
+        val wv = webView ?: return
+        wv.evaluateJavascript("window.rfEnterCloseZoomNow && window.rfEnterCloseZoomNow('${style.name}');", null)
     }
 
     fun flyTo(target: CameraTarget) {
@@ -160,6 +171,7 @@ private class RangeFinderJsBridge(
     private val onPointMoved: (Long, Double, Double) -> Unit,
     private val onDemElevationForPoint: (Long, Double) -> Unit,
     private val onTerrainProfileReady: (List<TerrainProfileSample>) -> Unit,
+    private val onSimModeChanged: (Boolean) -> Unit,
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -204,6 +216,11 @@ private class RangeFinderJsBridge(
     }
 
     @JavascriptInterface
+    fun onSimModeChanged(isActive: Boolean) {
+        mainHandler.post { onSimModeChanged(isActive) }
+    }
+
+    @JavascriptInterface
     fun onTerrainProfileReady(json: String) {
         val parsed = runCatching {
             val arr = JSONArray(json)
@@ -232,6 +249,7 @@ fun SatelliteMapView(
     points: List<MeasurePoint>,
     mapMode: MapMode,
     imageryProvider: ImageryProvider,
+    closeZoomStyle: CloseZoomStyle,
     terrainExaggeration: Double,
     isWaterFlowEnabled: Boolean,
     isMapReady: Boolean,
@@ -244,6 +262,7 @@ fun SatelliteMapView(
     onPointMoved: (Long, Double, Double) -> Unit,
     onDemElevationForPoint: (Long, Double) -> Unit,
     onTerrainProfileReady: (List<TerrainProfileSample>) -> Unit,
+    onSimModeChanged: (Boolean) -> Unit,
     onCameraTargetConsumed: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -256,6 +275,7 @@ fun SatelliteMapView(
             onPointMoved = onPointMoved,
             onDemElevationForPoint = onDemElevationForPoint,
             onTerrainProfileReady = onTerrainProfileReady,
+            onSimModeChanged = onSimModeChanged,
         )
     }
 
@@ -317,6 +337,12 @@ fun SatelliteMapView(
     LaunchedEffect(isMapReady, isWaterFlowEnabled) {
         if (isMapReady) {
             controller.syncWaterFlow(isWaterFlowEnabled)
+        }
+    }
+
+    LaunchedEffect(isMapReady, closeZoomStyle) {
+        if (isMapReady) {
+            controller.syncCloseZoomStyle(closeZoomStyle)
         }
     }
 
