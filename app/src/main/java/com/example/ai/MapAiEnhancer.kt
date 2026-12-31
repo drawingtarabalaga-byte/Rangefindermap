@@ -96,6 +96,8 @@ class MapAiEnhancer {
             val raw = e.localizedMessage.orEmpty()
             val lower = raw.lowercase()
             val friendly = when {
+                "firebaseapp is not initialized" in lower || "no default options" in lower ->
+                    "Konfigurasi Firebase (app/google-services.json) tidak ikut terpaket di APK ini. Gunakan APK langsung dari AI Studio atau pastikan app/google-services.json / secret GOOGLE_SERVICES_JSON_BASE64 tersedia saat build GitHub Actions."
                 "app check" in lower || "403" in lower || "attestation" in lower || "recaptcha" in lower ->
                     "Verifikasi App Check ditolak ($raw). Pastikan APK dibangun ulang dari GitHub terbaru dengan debug.keystore.base64 yang sesuai."
                 "billing" in lower || "blaze" in lower || "paid" in lower || "quota" in lower || "429" in lower ->

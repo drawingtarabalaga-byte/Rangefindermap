@@ -39,6 +39,28 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
+      - name: Restore & verify app/google-services.json
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ ! -f app/google-services.json ]; then
+            if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+              echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
+              echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
+            elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
+              printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+              echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret."
+            else
+              echo "::error::app/google-services.json tidak ditemukan di repo GitHub. Upload file tersebut ke folder app/ atau tambahkan secret GOOGLE_SERVICES_JSON_BASE64 / GOOGLE_SERVICES_JSON di GitHub Repository Settings."
+              exit 1
+            fi
+          fi
+          grep -q "com.aistudio.rangefindermap.krtvqp" app/google-services.json || {
+            echo "::error::app/google-services.json tidak memuat package com.aistudio.rangefindermap.krtvqp."
+            exit 1
+          }
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -46,6 +68,15 @@ jobs:
 
       - name: Build Debug APK
         run: gradle :app:assembleDebug --no-daemon
+
+      - name: Verify Firebase resources in build
+        run: |
+          GS_VALUES="$(find app/build/generated/res -path '*GoogleServices*' -name 'values.xml' | head -n 1)"
+          if [ -z "$GS_VALUES" ] || ! grep -q "google_app_id" "$GS_VALUES"; then
+            echo "::error::Resource Firebase (google_app_id) tidak terbentuk saat build APK."
+            exit 1
+          fi
+          echo "Verified Firebase config in $GS_VALUES"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
