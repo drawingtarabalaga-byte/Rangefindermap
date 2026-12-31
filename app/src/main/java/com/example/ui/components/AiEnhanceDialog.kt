@@ -24,6 +24,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -65,6 +67,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.ai.AiEnhanceUiState
+import com.example.ai.LocalEnhancePreset
 import com.example.ui.theme.DangerCoral
 import com.example.ui.theme.GlassStroke
 import com.example.ui.theme.GlassStrokeStrong
@@ -73,6 +76,7 @@ import com.example.ui.theme.HydroCyanTint
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.LaserEmerald
+import com.example.ui.theme.LaserEmeraldTint
 import com.example.ui.theme.ObsidianCard
 import com.example.ui.theme.ObsidianGlass
 import com.example.ui.theme.ObsidianSurface
@@ -89,6 +93,9 @@ private enum class CompareTab {
 @Composable
 fun AiEnhanceDialog(
     state: AiEnhanceUiState,
+    onSelectPreset: (LocalEnhancePreset) -> Unit,
+    onEnhanceWithAiCloud: () -> Unit,
+    onEnhanceWithLocalHd: () -> Unit,
     onRetry: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -119,19 +126,37 @@ fun AiEnhanceDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    val isLocalView = when (state) {
+                        is AiEnhanceUiState.Loading -> state.isLocalMode
+                        is AiEnhanceUiState.Success -> state.isLocalMode
+                        is AiEnhanceUiState.Error -> !state.fromAiCloud
+                        else -> true
+                    }
+                    val headerAccent = if (isLocalView) LaserEmerald else HydroCyan
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
+                            imageVector = if (isLocalView) Icons.Rounded.AutoFixHigh else Icons.Rounded.AutoAwesome,
                             contentDescription = null,
-                            tint = HydroCyan,
+                            tint = headerAccent,
                             modifier = Modifier.size(20.dp),
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.title_ai_enhance),
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = InkPrimary,
-                        )
+                        Column {
+                            Text(
+                                text = stringResource(R.string.title_ai_enhance),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = InkPrimary,
+                            )
+                            if (state is AiEnhanceUiState.Success || state is AiEnhanceUiState.Loading) {
+                                Text(
+                                    text = stringResource(
+                                        if (isLocalView) R.string.badge_hd_local else R.string.badge_hd_ai_cloud,
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = headerAccent,
+                                )
+                            }
+                        }
                     }
 
                     IconButton(
@@ -220,20 +245,24 @@ fun AiEnhanceDialog(
                                     modifier = Modifier.padding(horizontal = 24.dp),
                                 ) {
                                     CircularProgressIndicator(
-                                        color = HydroCyan,
+                                        color = if (state.isLocalMode) LaserEmerald else HydroCyan,
                                         strokeWidth = 3.dp,
                                         modifier = Modifier.size(40.dp),
                                     )
                                     Spacer(modifier = Modifier.height(14.dp))
                                     Text(
-                                        text = stringResource(R.string.msg_ai_enhancing),
+                                        text = stringResource(
+                                            if (state.isLocalMode) R.string.msg_local_enhancing else R.string.msg_ai_enhancing,
+                                        ),
                                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                         color = InkPrimary,
                                         textAlign = TextAlign.Center,
                                     )
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(
-                                        text = stringResource(R.string.msg_ai_wait_hint),
+                                        text = stringResource(
+                                            if (state.isLocalMode) R.string.msg_local_wait_hint else R.string.msg_ai_wait_hint,
+                                        ),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = InkSecondary,
                                         textAlign = TextAlign.Center,
@@ -405,9 +434,11 @@ fun AiEnhanceDialog(
                                             .padding(10.dp),
                                     ) {
                                         Text(
-                                            text = stringResource(R.string.label_ai_after),
+                                            text = stringResource(
+                                                if (state.isLocalMode) R.string.label_ai_after else R.string.label_ai_after_cloud,
+                                            ),
                                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = LaserEmerald,
+                                            color = if (state.isLocalMode) LaserEmerald else HydroCyan,
                                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                                         )
                                     }
@@ -415,28 +446,57 @@ fun AiEnhanceDialog(
                             }
                         }
 
+                        // Intensity selector pills for Local HD mode
+                        if (state.isLocalMode) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(ObsidianSurface, RoundedCornerShape(14.dp))
+                                    .border(1.dp, GlassStroke, RoundedCornerShape(14.dp))
+                                    .padding(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                LocalEnhancePreset.entries.forEach { preset ->
+                                    CompareTabChip(
+                                        label = preset.label,
+                                        selected = state.preset == preset,
+                                        accent = LaserEmerald,
+                                        onClick = { onSelectPreset(preset) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("hd_preset_${preset.name.lowercase()}"),
+                                    )
+                                }
+                            }
+                        }
+
                         Spacer(modifier = Modifier.height(10.dp))
 
-                        // Accuracy disclaimer banner
+                        // Accuracy / mode banner
+                        val bannerBg = if (state.isLocalMode) LaserEmeraldTint else SlopeAmberTint
+                        val bannerAccent = if (state.isLocalMode) LaserEmerald else SlopeAmber
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(SlopeAmberTint, RoundedCornerShape(12.dp))
-                                .border(1.dp, SlopeAmber.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                                .background(bannerBg, RoundedCornerShape(12.dp))
+                                .border(1.dp, bannerAccent.copy(alpha = 0.42f), RoundedCornerShape(12.dp))
                                 .padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.Top,
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Info,
+                                imageVector = if (state.isLocalMode) Icons.Rounded.CheckCircle else Icons.Rounded.Info,
                                 contentDescription = null,
-                                tint = SlopeAmber,
+                                tint = bannerAccent,
                                 modifier = Modifier
                                     .padding(top = 1.dp)
                                     .size(15.dp),
                             )
                             Spacer(modifier = Modifier.width(7.dp))
                             Text(
-                                text = stringResource(R.string.disclaimer_ai_visual),
+                                text = stringResource(
+                                    if (state.isLocalMode) R.string.disclaimer_local_visual else R.string.disclaimer_ai_visual,
+                                ),
                                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 15.sp),
                                 color = InkPrimary,
                             )
@@ -466,7 +526,7 @@ fun AiEnhanceDialog(
                             Button(
                                 onClick = onDismiss,
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = HydroCyan,
+                                    containerColor = if (state.isLocalMode) LaserEmerald else HydroCyan,
                                     contentColor = ObsidianSurface,
                                 ),
                                 modifier = Modifier
@@ -477,6 +537,30 @@ fun AiEnhanceDialog(
                                 Text(
                                     text = stringResource(R.string.cd_close),
                                     fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+
+                        if (state.isLocalMode) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = onEnhanceWithAiCloud,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("try_ai_cloud_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = HydroCyan,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.action_try_ai_cloud),
+                                    color = HydroCyan,
+                                    style = MaterialTheme.typography.labelLarge,
                                 )
                             }
                         }
@@ -509,13 +593,32 @@ fun AiEnhanceDialog(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                OutlinedButton(
-                                    onClick = onDismiss,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp),
-                                ) {
-                                    Text(text = stringResource(R.string.cd_close))
+                                if (state.fromAiCloud && state.originalBitmap != null) {
+                                    Button(
+                                        onClick = onEnhanceWithLocalHd,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = LaserEmerald,
+                                            contentColor = ObsidianSurface,
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("fallback_local_hd_button"),
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.action_use_local_hd),
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                } else {
+                                    OutlinedButton(
+                                        onClick = onDismiss,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp),
+                                    ) {
+                                        Text(text = stringResource(R.string.cd_close))
+                                    }
                                 }
                                 Button(
                                     onClick = onRetry,

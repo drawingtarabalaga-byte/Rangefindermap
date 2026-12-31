@@ -22,15 +22,22 @@ private const val ENHANCE_TIMEOUT_MS = 60_000L
 sealed interface AiEnhanceUiState {
     data object Idle : AiEnhanceUiState
     data object Capturing : AiEnhanceUiState
-    data class Loading(val originalBitmap: Bitmap, val modeLabel: String) : AiEnhanceUiState
+    data class Loading(
+        val originalBitmap: Bitmap,
+        val modeLabel: String,
+        val isLocalMode: Boolean = true,
+    ) : AiEnhanceUiState
     data class Success(
         val originalBitmap: Bitmap,
         val enhancedBitmap: Bitmap,
         val modeLabel: String,
+        val isLocalMode: Boolean = true,
+        val preset: LocalEnhancePreset = LocalEnhancePreset.SHARP,
     ) : AiEnhanceUiState
     data class Error(
         val originalBitmap: Bitmap?,
         val message: String,
+        val fromAiCloud: Boolean = false,
     ) : AiEnhanceUiState
 }
 

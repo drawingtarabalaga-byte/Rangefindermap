@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.AiEnhanceUiState
+import com.example.ai.LocalEnhancePreset
+import com.example.ai.LocalMapEnhancer
 import com.example.ai.MapAiEnhancer
 import com.example.math.DistanceMath
 import com.example.model.CameraTarget
@@ -35,6 +37,7 @@ class RangeFinderViewModel : ViewModel() {
     val aiEnhanceState: StateFlow<AiEnhanceUiState> = _aiEnhanceState.asStateFlow()
     private var lastSnapshotBitmap: Bitmap? = null
     private var captureWatchdogJob: Job? = null
+    private var selectedLocalPreset: LocalEnhancePreset = LocalEnhancePreset.SHARP
 
     private var nextPointId = 1L
     private var nextCameraRequestId = 1L
@@ -381,7 +384,7 @@ class RangeFinderViewModel : ViewModel() {
         captureWatchdogJob?.cancel()
         captureWatchdogJob = null
         lastSnapshotBitmap = bitmap
-        runAiEnhancement(bitmap)
+        runLocalEnhancement(bitmap, selectedLocalPreset)
     }
 
     fun onSnapshotCaptureFailed(message: String) {
@@ -390,6 +393,7 @@ class RangeFinderViewModel : ViewModel() {
         _aiEnhanceState.value = AiEnhanceUiState.Error(
             originalBitmap = null,
             message = message,
+            fromAiCloud = false,
         )
     }
 
@@ -400,6 +404,7 @@ class RangeFinderViewModel : ViewModel() {
             _aiEnhanceState.value = AiEnhanceUiState.Error(
                 originalBitmap = null,
                 message = "Gagal memotret peta (${dataUrl.removePrefix("ERR:")}).",
+                fromAiCloud = false,
             )
             return
         }
@@ -407,6 +412,7 @@ class RangeFinderViewModel : ViewModel() {
             _aiEnhanceState.value = AiEnhanceUiState.Error(
                 originalBitmap = null,
                 message = "Gagal memotret area peta. Pastikan peta sudah selesai dimuat.",
+                fromAiCloud = false,
             )
             return
         }
@@ -415,22 +421,84 @@ class RangeFinderViewModel : ViewModel() {
             _aiEnhanceState.value = AiEnhanceUiState.Error(
                 originalBitmap = null,
                 message = "Format gambar tangkapan peta tidak valid. Coba ulangi.",
+                fromAiCloud = false,
             )
             return
         }
         lastSnapshotBitmap = bitmap
-        runAiEnhancement(bitmap)
+        runLocalEnhancement(bitmap, selectedLocalPreset)
+    }
+
+    fun onSelectLocalPreset(preset: LocalEnhancePreset) {
+        selectedLocalPreset = preset
+        val existing = lastSnapshotBitmap ?: return
+        runLocalEnhancement(existing, preset)
+    }
+
+    fun onEnhanceWithLocalHd() {
+        val existing = lastSnapshotBitmap ?: return
+        runLocalEnhancement(existing, selectedLocalPreset)
+    }
+
+    fun onEnhanceWithAiCloud() {
+        val existing = lastSnapshotBitmap ?: return
+        runAiEnhancement(existing)
     }
 
     fun onRetryAiEnhance() {
         val existing = lastSnapshotBitmap ?: return
-        runAiEnhancement(existing)
+        val current = _aiEnhanceState.value
+        if (current is AiEnhanceUiState.Error && current.fromAiCloud) {
+            runAiEnhancement(existing)
+        } else {
+            runLocalEnhancement(existing, selectedLocalPreset)
+        }
     }
 
     fun onDismissAiEnhance() {
         captureWatchdogJob?.cancel()
         captureWatchdogJob = null
         _aiEnhanceState.value = AiEnhanceUiState.Idle
+    }
+
+    private fun runLocalEnhancement(bitmap: Bitmap, preset: LocalEnhancePreset) {
+        val state = _uiState.value
+        val isCartoon = state.isSim3DActive && state.closeZoomStyle == CloseZoomStyle.CARTOON_SIM
+        val isSat3d = state.isSim3DActive && state.closeZoomStyle == CloseZoomStyle.SATELLITE_3D
+        val modeLabel = when {
+            isCartoon -> "Simulator 3D Kartun"
+            isSat3d -> "Satelit + Gedung 3D"
+            else -> "Satelit"
+        }
+
+        viewModelScope.launch {
+            if (_aiEnhanceState.value !is AiEnhanceUiState.Success) {
+                _aiEnhanceState.value = AiEnhanceUiState.Loading(bitmap, modeLabel, isLocalMode = true)
+            }
+            try {
+                val enhanced = LocalMapEnhancer.enhance(
+                    source = bitmap,
+                    preset = preset,
+                    isCartoonMode = isCartoon,
+                    isSatellite3dMode = isSat3d,
+                )
+                _aiEnhanceState.value = AiEnhanceUiState.Success(
+                    originalBitmap = bitmap,
+                    enhancedBitmap = enhanced,
+                    modeLabel = modeLabel,
+                    isLocalMode = true,
+                    preset = preset,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _aiEnhanceState.value = AiEnhanceUiState.Error(
+                    originalBitmap = bitmap,
+                    message = e.localizedMessage ?: "Gagal menajamkan gambar di perangkat.",
+                    fromAiCloud = false,
+                )
+            }
+        }
     }
 
     private fun runAiEnhancement(bitmap: Bitmap) {
@@ -444,7 +512,7 @@ class RangeFinderViewModel : ViewModel() {
         }
 
         viewModelScope.launch {
-            _aiEnhanceState.value = AiEnhanceUiState.Loading(bitmap, modeLabel)
+            _aiEnhanceState.value = AiEnhanceUiState.Loading(bitmap, modeLabel, isLocalMode = false)
             try {
                 val enhanced = aiEnhancer.enhanceMapSnapshot(
                     originalBitmap = bitmap,
@@ -455,6 +523,7 @@ class RangeFinderViewModel : ViewModel() {
                     originalBitmap = bitmap,
                     enhancedBitmap = enhanced,
                     modeLabel = modeLabel,
+                    isLocalMode = false,
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -462,6 +531,7 @@ class RangeFinderViewModel : ViewModel() {
                 _aiEnhanceState.value = AiEnhanceUiState.Error(
                     originalBitmap = bitmap,
                     message = e.localizedMessage ?: "Gagal memperjelas area dengan AI.",
+                    fromAiCloud = true,
                 )
             }
         }

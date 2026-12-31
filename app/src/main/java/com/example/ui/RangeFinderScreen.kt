@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddLocationAlt
 import androidx.compose.material.icons.rounded.Apartment
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.ChangeHistory
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Explore
@@ -115,6 +116,7 @@ import com.example.ui.theme.InkMuted
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.LaserEmerald
+import com.example.ui.theme.LaserEmeraldTint
 import com.example.ui.theme.ObsidianCard
 import com.example.ui.theme.ObsidianGlass
 import com.example.ui.theme.ObsidianSurface
@@ -513,16 +515,16 @@ fun RangeFinderScreen(
                 }
             }
 
-            // Snapshot & Enhance current map area using Gemini AI (with Before/After slider)
+            // Snapshot & Enhance current map area (Free Local HD default, optional AI Cloud inside dialog)
             Surface(
-                color = if (isAiBusy) HydroCyanTint else ObsidianGlass,
+                color = if (isAiBusy) LaserEmeraldTint else ObsidianGlass,
                 shape = RoundedCornerShape(14.dp),
                 shadowElevation = 6.dp,
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .border(
                         1.dp,
-                        HydroCyan.copy(alpha = if (uiState.isSim3DActive || isAiBusy) 0.9f else 0.55f),
+                        LaserEmerald.copy(alpha = if (uiState.isSim3DActive || isAiBusy) 0.9f else 0.6f),
                         RoundedCornerShape(14.dp),
                     )
                     .clip(RoundedCornerShape(14.dp))
@@ -538,15 +540,15 @@ fun RangeFinderScreen(
                 ) {
                     if (isAiBusy) {
                         CircularProgressIndicator(
-                            color = HydroCyan,
+                            color = LaserEmerald,
                             strokeWidth = 2.dp,
                             modifier = Modifier.size(16.dp),
                         )
                     } else {
                         Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
+                            imageVector = Icons.Rounded.AutoFixHigh,
                             contentDescription = stringResource(R.string.cd_capture_ai_enhance),
-                            tint = HydroCyan,
+                            tint = LaserEmerald,
                             modifier = Modifier.size(18.dp),
                         )
                     }
@@ -557,7 +559,7 @@ fun RangeFinderScreen(
                             fontWeight = FontWeight.Bold,
                             fontSize = 9.5.sp,
                         ),
-                        color = HydroCyan,
+                        color = LaserEmerald,
                         maxLines = 1,
                     )
                 }
@@ -848,9 +850,21 @@ fun RangeFinderScreen(
                 .padding(bottom = 156.dp),
         )
 
-        // AI Snapshot Enhancement & Before/After Comparison Dialog
+        // Local HD Snapshot Enhancement & Optional AI Cloud Dialog
         AiEnhanceDialog(
             state = aiEnhanceState,
+            onSelectPreset = { preset ->
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                viewModel.onSelectLocalPreset(preset)
+            },
+            onEnhanceWithAiCloud = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                viewModel.onEnhanceWithAiCloud()
+            },
+            onEnhanceWithLocalHd = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                viewModel.onEnhanceWithLocalHd()
+            },
             onRetry = {
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 val current = aiEnhanceState
