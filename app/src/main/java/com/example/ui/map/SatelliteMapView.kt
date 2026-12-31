@@ -1,8 +1,13 @@
 package com.example.ui.map
 
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.view.PixelCopy
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
@@ -23,6 +28,9 @@ import com.example.model.MeasurePoint
 import com.example.model.TerrainProfileSample
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 class MapEngineController {
     var webView: WebView? = null
@@ -93,6 +101,74 @@ class MapEngineController {
     fun captureSnapshot() {
         val wv = webView ?: return
         wv.evaluateJavascript("window.rfCaptureSnapshot && window.rfCaptureSnapshot();", null)
+    }
+
+    /**
+     * Captures the hardware-accelerated WebView directly via PixelCopy (API 26+), avoiding
+     * WebGL CORS tainted-canvas errors and large base64 strings across the JS bridge.
+     */
+    fun captureNativeBitmap(
+        activity: Activity,
+        maxSide: Int = 1024,
+        onResult: (Bitmap?) -> Unit,
+    ) {
+        val wv = webView
+        if (wv == null || wv.width <= 0 || wv.height <= 0 || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            onResult(null)
+            return
+        }
+        val window = activity.window
+        val decor = window.decorView
+        val loc = IntArray(2)
+        wv.getLocationInWindow(loc)
+        val left = loc[0].coerceAtLeast(0)
+        val top = loc[1].coerceAtLeast(0)
+        val right = (loc[0] + wv.width).coerceAtMost(decor.width)
+        val bottom = (loc[1] + wv.height).coerceAtMost(decor.height)
+        val rectW = right - left
+        val rectH = bottom - top
+        if (rectW <= 0 || rectH <= 0) {
+            onResult(null)
+            return
+        }
+
+        val srcRect = Rect(left, top, right, bottom)
+        val rawBitmap = try {
+            Bitmap.createBitmap(rectW, rectH, Bitmap.Config.ARGB_8888)
+        } catch (e: OutOfMemoryError) {
+            onResult(null)
+            return
+        }
+
+        try {
+            PixelCopy.request(
+                window,
+                srcRect,
+                rawBitmap,
+                { resultCode ->
+                    if (resultCode == PixelCopy.SUCCESS) {
+                        val scale = min(1f, maxSide.toFloat() / max(rawBitmap.width, rawBitmap.height).toFloat())
+                        val finalBitmap = if (scale < 0.99f) {
+                            val outW = max(1, (rawBitmap.width * scale).roundToInt())
+                            val outH = max(1, (rawBitmap.height * scale).roundToInt())
+                            Bitmap.createScaledBitmap(rawBitmap, outW, outH, true).also {
+                                if (it !== rawBitmap) rawBitmap.recycle()
+                            }
+                        } else {
+                            rawBitmap
+                        }
+                        onResult(finalBitmap)
+                    } else {
+                        rawBitmap.recycle()
+                        onResult(null)
+                    }
+                },
+                Handler(Looper.getMainLooper()),
+            )
+        } catch (e: Exception) {
+            rawBitmap.recycle()
+            onResult(null)
+        }
     }
 
     fun flyTo(target: CameraTarget) {

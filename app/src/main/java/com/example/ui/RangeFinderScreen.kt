@@ -1,6 +1,9 @@
 package com.example.ui
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -117,6 +120,7 @@ import com.example.ui.theme.ObsidianGlass
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.SlopeAmber
 import com.example.ui.theme.SlopeAmberTint
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
@@ -139,6 +143,41 @@ fun RangeFinderScreen(
 
     var showCompassCard by remember { mutableStateOf(false) }
     var isHeadingUpEnabled by remember { mutableStateOf(false) }
+    var isCapturingForAi by remember { mutableStateOf(false) }
+
+    val isAiBusy = isCapturingForAi ||
+        aiEnhanceState is AiEnhanceUiState.Capturing ||
+        aiEnhanceState is AiEnhanceUiState.Loading
+
+    fun triggerAiSnapshot() {
+        if (isAiBusy) return
+        if (!uiState.isMapReady) {
+            viewModel.onSnapshotCaptureFailed(
+                "Peta masih dimuat. Tunggu sampai gambar peta muncul lalu coba lagi.",
+            )
+            return
+        }
+        val activity = context.findActivity()
+        if (activity != null && !activity.isFinishing && !activity.isDestroyed) {
+            isCapturingForAi = true
+            scope.launch {
+                // Brief frame pause so HUD overlays clear before PixelCopy captures the clean map
+                delay(90L)
+                mapController.captureNativeBitmap(activity) { bmp ->
+                    isCapturingForAi = false
+                    if (bmp != null) {
+                        viewModel.onSnapshotBitmapReady(bmp)
+                    } else {
+                        viewModel.onStartCapturingSnapshot()
+                        mapController.captureSnapshot()
+                    }
+                }
+            }
+        } else {
+            viewModel.onStartCapturingSnapshot()
+            mapController.captureSnapshot()
+        }
+    }
 
     DisposableEffect(lifecycleOwner, compassHelper) {
         val observer = LifecycleEventObserver { _, event ->
@@ -269,14 +308,16 @@ fun RangeFinderScreen(
         )
 
         // 2. Optical center crosshair (+) locked to dead center
-        CrosshairOverlay(
-            latitude = uiState.centerLatitude,
-            longitude = uiState.centerLongitude,
-            demElevationMeters = uiState.centerDemElevationMeters,
-        )
+        if (!isCapturingForAi) {
+            CrosshairOverlay(
+                latitude = uiState.centerLatitude,
+                longitude = uiState.centerLongitude,
+                demElevationMeters = uiState.centerDemElevationMeters,
+            )
+        }
 
         // 3. Top floating distance badge + live compass pill stacked neatly without overlap
-        Column(
+        if (!isCapturingForAi) Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
@@ -373,7 +414,7 @@ fun RangeFinderScreen(
         }
 
         // 4. Right-side compact precision utility rail (Water Flow, Relief Scale, Compass, Zoom)
-        Column(
+        if (!isCapturingForAi) Column(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .padding(end = 12.dp),
@@ -473,7 +514,6 @@ fun RangeFinderScreen(
             }
 
             // Snapshot & Enhance current map area using Gemini AI (with Before/After slider)
-            val isAiBusy = aiEnhanceState is AiEnhanceUiState.Loading
             Surface(
                 color = if (isAiBusy) HydroCyanTint else ObsidianGlass,
                 shape = RoundedCornerShape(14.dp),
@@ -486,9 +526,9 @@ fun RangeFinderScreen(
                         RoundedCornerShape(14.dp),
                     )
                     .clip(RoundedCornerShape(14.dp))
-                    .clickable(enabled = uiState.isMapReady && !isAiBusy) {
+                    .clickable(enabled = !isAiBusy) {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        mapController.captureSnapshot()
+                        triggerAiSnapshot()
                     }
                     .testTag("ai_enhance_snapshot_button"),
             ) {
@@ -657,7 +697,7 @@ fun RangeFinderScreen(
         }
 
         // 5. Snackbar & clean bottom action dock
-        Column(
+        if (!isCapturingForAi) Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
@@ -784,7 +824,7 @@ fun RangeFinderScreen(
 
         // 4b. Floating precision compass rose card (opened via CompassPill)
         CompassRoseCard(
-            visible = showCompassCard,
+            visible = showCompassCard && !isCapturingForAi,
             reading = compassReading,
             isHeadingUpEnabled = isHeadingUpEnabled,
             onToggleHeadingUp = {
@@ -818,7 +858,7 @@ fun RangeFinderScreen(
                     viewModel.onRetryAiEnhance()
                 } else {
                     viewModel.onDismissAiEnhance()
-                    mapController.captureSnapshot()
+                    triggerAiSnapshot()
                 }
             },
             onDismiss = viewModel::onDismissAiEnhance,
@@ -1035,4 +1075,10 @@ private fun VerticalDockDivider() {
             .height(28.dp)
             .background(GlassStroke),
     )
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

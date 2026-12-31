@@ -151,6 +151,43 @@ fun AiEnhanceDialog(
                 when (state) {
                     is AiEnhanceUiState.Idle -> Unit
 
+                    is AiEnhanceUiState.Capturing -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(220.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(ObsidianSurface)
+                                .border(1.dp, GlassStroke, RoundedCornerShape(18.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(horizontal = 24.dp),
+                            ) {
+                                CircularProgressIndicator(
+                                    color = HydroCyan,
+                                    strokeWidth = 3.dp,
+                                    modifier = Modifier.size(40.dp),
+                                )
+                                Spacer(modifier = Modifier.height(14.dp))
+                                Text(
+                                    text = stringResource(R.string.msg_ai_capturing),
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = InkPrimary,
+                                    textAlign = TextAlign.Center,
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = stringResource(R.string.msg_ai_capturing_hint),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = InkSecondary,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                        }
+                    }
+
                     is AiEnhanceUiState.Loading -> {
                         val origImage = remember(state.originalBitmap) {
                             state.originalBitmap.asImageBitmap()

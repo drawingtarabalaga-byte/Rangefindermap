@@ -15,6 +15,8 @@ import com.example.model.MeasurePoint
 import com.example.model.RangeFinderUiState
 import com.example.model.TerrainProfileSample
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -32,6 +34,7 @@ class RangeFinderViewModel : ViewModel() {
     private val _aiEnhanceState = MutableStateFlow<AiEnhanceUiState>(AiEnhanceUiState.Idle)
     val aiEnhanceState: StateFlow<AiEnhanceUiState> = _aiEnhanceState.asStateFlow()
     private var lastSnapshotBitmap: Bitmap? = null
+    private var captureWatchdogJob: Job? = null
 
     private var nextPointId = 1L
     private var nextCameraRequestId = 1L
@@ -360,7 +363,39 @@ class RangeFinderViewModel : ViewModel() {
         _uiState.update { it.copy(showCloseZoomDialog = false) }
     }
 
+    fun onStartCapturingSnapshot() {
+        captureWatchdogJob?.cancel()
+        _aiEnhanceState.value = AiEnhanceUiState.Capturing
+        captureWatchdogJob = viewModelScope.launch {
+            delay(4_000L)
+            if (_aiEnhanceState.value is AiEnhanceUiState.Capturing) {
+                _aiEnhanceState.value = AiEnhanceUiState.Error(
+                    originalBitmap = null,
+                    message = "Pengambilan gambar peta gagal atau melebihi waktu tunggu. Coba lagi.",
+                )
+            }
+        }
+    }
+
+    fun onSnapshotBitmapReady(bitmap: Bitmap) {
+        captureWatchdogJob?.cancel()
+        captureWatchdogJob = null
+        lastSnapshotBitmap = bitmap
+        runAiEnhancement(bitmap)
+    }
+
+    fun onSnapshotCaptureFailed(message: String) {
+        captureWatchdogJob?.cancel()
+        captureWatchdogJob = null
+        _aiEnhanceState.value = AiEnhanceUiState.Error(
+            originalBitmap = null,
+            message = message,
+        )
+    }
+
     fun onSnapshotCaptured(dataUrl: String) {
+        captureWatchdogJob?.cancel()
+        captureWatchdogJob = null
         if (dataUrl.startsWith("ERR:")) {
             _aiEnhanceState.value = AiEnhanceUiState.Error(
                 originalBitmap = null,
@@ -393,6 +428,8 @@ class RangeFinderViewModel : ViewModel() {
     }
 
     fun onDismissAiEnhance() {
+        captureWatchdogJob?.cancel()
+        captureWatchdogJob = null
         _aiEnhanceState.value = AiEnhanceUiState.Idle
     }
 

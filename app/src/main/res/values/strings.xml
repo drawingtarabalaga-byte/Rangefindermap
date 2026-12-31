@@ -70,6 +70,8 @@
     <string name="label_ai_short">AI HD</string>
     <string name="cd_capture_ai_enhance">Potret dan perjelas area peta dengan AI</string>
     <string name="title_ai_enhance">Perjelas Area (AI)</string>
+    <string name="msg_ai_capturing">Memotret area peta…</string>
+    <string name="msg_ai_capturing_hint">Mengambil tampilan peta bersih untuk diproses AI</string>
     <string name="msg_ai_enhancing">Memperjelas area dengan AI…</string>
     <string name="msg_ai_wait_hint">Proses biasanya memakan waktu 20–60 detik</string>
     <string name="tab_ai_compare">Bandingkan</string>
