@@ -20,6 +20,11 @@
       inset: 0;
       width: 100%;
       height: 100%;
+      transition: filter 260ms ease;
+    }
+    /* Subtle real-time clarity & contrast boost when viewing Opsi 2 (Satelit + Gedung 3D) */
+    #map.sat3d-sharp {
+      filter: contrast(1.11) saturate(1.14) brightness(1.03);
     }
     /* Subtle sunlit sky horizon tint when Cartoon 3D Simulator mode is active */
     #sim-sky-overlay {
@@ -316,8 +321,11 @@
         pitch: 0,
         bearing: 0,
         antialias: true,
+        preserveDrawingBuffer: true,
         attributionControl: false
       });
+
+      const mapContainer = document.getElementById('map');
 
       const svgOverlay = document.getElementById('measure-svg');
       const simSkyOverlay = document.getElementById('sim-sky-overlay');
@@ -944,6 +952,10 @@
           if (isCartoon) simSkyOverlay.classList.add('active');
           else simSkyOverlay.classList.remove('active');
         }
+        if (mapContainer) {
+          if (isSat3D) mapContainer.classList.add('sat3d-sharp');
+          else mapContainer.classList.remove('sat3d-sharp');
+        }
 
         if (styleReady) {
           // Opsi 1: Cartoon 3D Simulator layers
@@ -964,9 +976,13 @@
           const showEsri = showSatellite && currentProvider === 'ESRI';
           if (map.getLayer('google-base')) {
             map.setLayoutProperty('google-base', 'visibility', showGoogle ? 'visible' : 'none');
+            map.setPaintProperty('google-base', 'raster-contrast', isSat3D ? 0.14 : 0.04);
+            map.setPaintProperty('google-base', 'raster-saturation', isSat3D ? 0.16 : 0.06);
           }
           if (map.getLayer('esri-base')) {
             map.setLayoutProperty('esri-base', 'visibility', showEsri ? 'visible' : 'none');
+            map.setPaintProperty('esri-base', 'raster-contrast', isSat3D ? 0.16 : 0.06);
+            map.setPaintProperty('esri-base', 'raster-saturation', isSat3D ? 0.18 : 0.08);
           }
           if (map.getLayer('terrain-hillshade')) {
             map.setLayoutProperty('terrain-hillshade', 'visibility', (!isCartoon && currentMode === '3D') ? 'visible' : 'none');
@@ -1261,6 +1277,44 @@
           map.easeTo({ zoom: 18.2, pitch: targetPitch, duration: 750 });
         }
         applySim3DState(true, true);
+      };
+
+      // Clean WebGL snapshot capture (no UI chrome/crosshair/badges) resized to <= 1024px JPEG
+      window.rfCaptureSnapshot = function () {
+        const send = function (dataUrl) {
+          if (window.RangeFinderBridge && window.RangeFinderBridge.onSnapshotCaptured) {
+            window.RangeFinderBridge.onSnapshotCaptured(dataUrl || '');
+          }
+        };
+        try {
+          map.once('render', function () {
+            try {
+              const srcCanvas = map.getCanvas();
+              if (!srcCanvas || srcCanvas.width === 0 || srcCanvas.height === 0) {
+                send('');
+                return;
+              }
+              const maxSide = 1024;
+              const scale = Math.min(1, maxSide / Math.max(srcCanvas.width, srcCanvas.height));
+              const outW = Math.max(1, Math.round(srcCanvas.width * scale));
+              const outH = Math.max(1, Math.round(srcCanvas.height * scale));
+              const off = document.createElement('canvas');
+              off.width = outW;
+              off.height = outH;
+              const ctx = off.getContext('2d');
+              if (sim3DActive && closeZoomStyle === 'SATELLITE_3D') {
+                ctx.filter = 'contrast(1.11) saturate(1.14) brightness(1.03)';
+              }
+              ctx.drawImage(srcCanvas, 0, 0, outW, outH);
+              send(off.toDataURL('image/jpeg', 0.88));
+            } catch (e) {
+              send('');
+            }
+          });
+          map.triggerRepaint();
+        } catch (e) {
+          send('');
+        }
       };
 
       window.rfFetchElevationForPoint = async function (pointId, lat, lng) {

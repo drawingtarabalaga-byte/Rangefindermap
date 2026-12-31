@@ -34,6 +34,7 @@ import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddLocationAlt
 import androidx.compose.material.icons.rounded.Apartment
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChangeHistory
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Explore
@@ -83,11 +84,13 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
+import com.example.ai.AiEnhanceUiState
 import com.example.location.CompassSensorHelper
 import com.example.location.GpsLocationHelper
 import com.example.model.CloseZoomStyle
 import com.example.model.ImageryProvider
 import com.example.model.MapMode
+import com.example.ui.components.AiEnhanceDialog
 import com.example.ui.components.CloseZoomStyleDialog
 import com.example.ui.components.CompassPill
 import com.example.ui.components.CompassRoseCard
@@ -123,6 +126,7 @@ fun RangeFinderScreen(
     viewModel: RangeFinderViewModel = viewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val aiEnhanceState by viewModel.aiEnhanceState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -259,6 +263,7 @@ fun RangeFinderScreen(
             onDemElevationForPoint = viewModel::onDemElevationForPoint,
             onTerrainProfileReady = viewModel::onTerrainProfileReceived,
             onSimModeChanged = viewModel::onSimModeChanged,
+            onSnapshotCaptured = viewModel::onSnapshotCaptured,
             onCameraTargetConsumed = viewModel::onConsumeCameraTarget,
             modifier = Modifier.fillMaxSize(),
         )
@@ -462,6 +467,57 @@ fun RangeFinderScreen(
                             fontSize = 9.5.sp,
                         ),
                         color = styleAccent,
+                        maxLines = 1,
+                    )
+                }
+            }
+
+            // Snapshot & Enhance current map area using Gemini AI (with Before/After slider)
+            val isAiBusy = aiEnhanceState is AiEnhanceUiState.Loading
+            Surface(
+                color = if (isAiBusy) HydroCyanTint else ObsidianGlass,
+                shape = RoundedCornerShape(14.dp),
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .border(
+                        1.dp,
+                        HydroCyan.copy(alpha = if (uiState.isSim3DActive || isAiBusy) 0.9f else 0.55f),
+                        RoundedCornerShape(14.dp),
+                    )
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(enabled = uiState.isMapReady && !isAiBusy) {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        mapController.captureSnapshot()
+                    }
+                    .testTag("ai_enhance_snapshot_button"),
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    if (isAiBusy) {
+                        CircularProgressIndicator(
+                            color = HydroCyan,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = stringResource(R.string.cd_capture_ai_enhance),
+                            tint = HydroCyan,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(1.dp))
+                    Text(
+                        text = stringResource(R.string.label_ai_short),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.5.sp,
+                        ),
+                        color = HydroCyan,
                         maxLines = 1,
                     )
                 }
@@ -750,6 +806,21 @@ fun RangeFinderScreen(
                 .widthIn(max = 420.dp)
                 .navigationBarsPadding()
                 .padding(bottom = 156.dp),
+        )
+
+        // AI Snapshot Enhancement & Before/After Comparison Dialog
+        AiEnhanceDialog(
+            state = aiEnhanceState,
+            onRetry = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                if (aiEnhanceState is AiEnhanceUiState.Error) {
+                    viewModel.onRetryAiEnhance()
+                } else {
+                    viewModel.onDismissAiEnhance()
+                    mapController.captureSnapshot()
+                }
+            },
+            onDismiss = viewModel::onDismissAiEnhance,
         )
 
         // Close-zoom 3D style picker dialog (Opsi 1 Cartoon Sim, Opsi 2 Satellite + 3D, or Off)

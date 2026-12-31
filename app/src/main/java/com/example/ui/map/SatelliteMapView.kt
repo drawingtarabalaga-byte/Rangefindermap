@@ -90,6 +90,11 @@ class MapEngineController {
         wv.evaluateJavascript("window.rfEnterCloseZoomNow && window.rfEnterCloseZoomNow('${style.name}');", null)
     }
 
+    fun captureSnapshot() {
+        val wv = webView ?: return
+        wv.evaluateJavascript("window.rfCaptureSnapshot && window.rfCaptureSnapshot();", null)
+    }
+
     fun flyTo(target: CameraTarget) {
         val wv = webView ?: return
         val zoomArg = target.zoom?.toString() ?: "null"
@@ -172,6 +177,7 @@ private class RangeFinderJsBridge(
     private val onDemElevationForPoint: (Long, Double) -> Unit,
     private val onTerrainProfileReady: (List<TerrainProfileSample>) -> Unit,
     private val onSimModeChanged: (Boolean) -> Unit,
+    private val onSnapshotCaptured: (String) -> Unit,
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -221,6 +227,11 @@ private class RangeFinderJsBridge(
     }
 
     @JavascriptInterface
+    fun onSnapshotCaptured(dataUrl: String) {
+        mainHandler.post { onSnapshotCaptured(dataUrl) }
+    }
+
+    @JavascriptInterface
     fun onTerrainProfileReady(json: String) {
         val parsed = runCatching {
             val arr = JSONArray(json)
@@ -263,6 +274,7 @@ fun SatelliteMapView(
     onDemElevationForPoint: (Long, Double) -> Unit,
     onTerrainProfileReady: (List<TerrainProfileSample>) -> Unit,
     onSimModeChanged: (Boolean) -> Unit,
+    onSnapshotCaptured: (String) -> Unit,
     onCameraTargetConsumed: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -276,6 +288,7 @@ fun SatelliteMapView(
             onDemElevationForPoint = onDemElevationForPoint,
             onTerrainProfileReady = onTerrainProfileReady,
             onSimModeChanged = onSimModeChanged,
+            onSnapshotCaptured = onSnapshotCaptured,
         )
     }
 

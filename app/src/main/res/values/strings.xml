@@ -67,4 +67,18 @@
     <string name="option_sat_3d_desc">Foto satelit asli tetap terlihat, gedung &amp; rumah 3D menonjol transparan di atasnya.</string>
     <string name="option_sat_only_title">Satelit Saja (Nonaktif)</string>
     <string name="option_sat_only_desc">Tetap tampilkan citra satelit datar tanpa perubahan 3D otomatis saat zoom dekat.</string>
+    <string name="label_ai_short">AI HD</string>
+    <string name="cd_capture_ai_enhance">Potret dan perjelas area peta dengan AI</string>
+    <string name="title_ai_enhance">Perjelas Area (AI)</string>
+    <string name="msg_ai_enhancing">Memperjelas area dengan AI…</string>
+    <string name="msg_ai_wait_hint">Proses biasanya memakan waktu 20–60 detik</string>
+    <string name="tab_ai_compare">Bandingkan</string>
+    <string name="tab_ai_result">Hasil AI</string>
+    <string name="tab_ai_original">Asli</string>
+    <string name="label_ai_before">Asli</string>
+    <string name="label_ai_after">AI HD</string>
+    <string name="cd_drag_compare">Geser ke kiri atau kanan untuk membandingkan gambar</string>
+    <string name="disclaimer_ai_visual">Visualisasi AI untuk memperjelas tampilan. Pengukuran jarak tetap mengacu pada koordinat peta asli.</string>
+    <string name="action_ai_retake">Potret Ulang</string>
+    <string name="action_ai_retry">Coba Lagi</string>
 </resources>

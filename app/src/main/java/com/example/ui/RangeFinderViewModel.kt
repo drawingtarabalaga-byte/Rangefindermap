@@ -1,6 +1,10 @@
 package com.example.ui
 
+import android.graphics.Bitmap
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.ai.AiEnhanceUiState
+import com.example.ai.MapAiEnhancer
 import com.example.math.DistanceMath
 import com.example.model.CameraTarget
 import com.example.model.CloseZoomStyle
@@ -10,10 +14,12 @@ import com.example.model.MapMode
 import com.example.model.MeasurePoint
 import com.example.model.RangeFinderUiState
 import com.example.model.TerrainProfileSample
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -21,6 +27,11 @@ class RangeFinderViewModel : ViewModel() {
 
     private val _uiState = MutableStateFlow(RangeFinderUiState())
     val uiState: StateFlow<RangeFinderUiState> = _uiState.asStateFlow()
+
+    private val aiEnhancer = MapAiEnhancer()
+    private val _aiEnhanceState = MutableStateFlow<AiEnhanceUiState>(AiEnhanceUiState.Idle)
+    val aiEnhanceState: StateFlow<AiEnhanceUiState> = _aiEnhanceState.asStateFlow()
+    private var lastSnapshotBitmap: Bitmap? = null
 
     private var nextPointId = 1L
     private var nextCameraRequestId = 1L
@@ -347,6 +358,69 @@ class RangeFinderViewModel : ViewModel() {
 
     fun onDismissCloseZoomDialog() {
         _uiState.update { it.copy(showCloseZoomDialog = false) }
+    }
+
+    fun onSnapshotCaptured(dataUrl: String) {
+        if (dataUrl.isBlank()) {
+            _aiEnhanceState.value = AiEnhanceUiState.Error(
+                originalBitmap = null,
+                message = "Gagal memotret area peta. Pastikan peta sudah selesai dimuat.",
+            )
+            return
+        }
+        val bitmap = MapAiEnhancer.decodeDataUrlToBitmap(dataUrl)
+        if (bitmap == null) {
+            _aiEnhanceState.value = AiEnhanceUiState.Error(
+                originalBitmap = null,
+                message = "Format gambar tangkapan peta tidak valid. Coba ulangi.",
+            )
+            return
+        }
+        lastSnapshotBitmap = bitmap
+        runAiEnhancement(bitmap)
+    }
+
+    fun onRetryAiEnhance() {
+        val existing = lastSnapshotBitmap ?: return
+        runAiEnhancement(existing)
+    }
+
+    fun onDismissAiEnhance() {
+        _aiEnhanceState.value = AiEnhanceUiState.Idle
+    }
+
+    private fun runAiEnhancement(bitmap: Bitmap) {
+        val state = _uiState.value
+        val isCartoon = state.isSim3DActive && state.closeZoomStyle == CloseZoomStyle.CARTOON_SIM
+        val isSat3d = state.isSim3DActive && state.closeZoomStyle == CloseZoomStyle.SATELLITE_3D
+        val modeLabel = when {
+            isCartoon -> "Simulator 3D Kartun"
+            isSat3d -> "Satelit + Gedung 3D"
+            else -> "Satelit"
+        }
+
+        viewModelScope.launch {
+            _aiEnhanceState.value = AiEnhanceUiState.Loading(bitmap, modeLabel)
+            try {
+                val enhanced = aiEnhancer.enhanceMapSnapshot(
+                    originalBitmap = bitmap,
+                    isCartoonMode = isCartoon,
+                    isSatellite3dMode = isSat3d,
+                )
+                _aiEnhanceState.value = AiEnhanceUiState.Success(
+                    originalBitmap = bitmap,
+                    enhancedBitmap = enhanced,
+                    modeLabel = modeLabel,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _aiEnhanceState.value = AiEnhanceUiState.Error(
+                    originalBitmap = bitmap,
+                    message = e.localizedMessage ?: "Gagal memperjelas area dengan AI.",
+                )
+            }
+        }
     }
 
     fun onToggleWaterFlow() {
