@@ -361,6 +361,13 @@ class RangeFinderViewModel : ViewModel() {
     }
 
     fun onSnapshotCaptured(dataUrl: String) {
+        if (dataUrl.startsWith("ERR:")) {
+            _aiEnhanceState.value = AiEnhanceUiState.Error(
+                originalBitmap = null,
+                message = "Gagal memotret peta (${dataUrl.removePrefix("ERR:")}).",
+            )
+            return
+        }
         if (dataUrl.isBlank()) {
             _aiEnhanceState.value = AiEnhanceUiState.Error(
                 originalBitmap = null,

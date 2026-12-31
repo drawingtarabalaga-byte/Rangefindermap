@@ -813,7 +813,8 @@ fun RangeFinderScreen(
             state = aiEnhanceState,
             onRetry = {
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                if (aiEnhanceState is AiEnhanceUiState.Error) {
+                val current = aiEnhanceState
+                if (current is AiEnhanceUiState.Error && current.originalBitmap != null) {
                     viewModel.onRetryAiEnhance()
                 } else {
                     viewModel.onDismissAiEnhance()

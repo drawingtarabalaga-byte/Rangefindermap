@@ -92,10 +92,21 @@ class MapAiEnhancer {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "AI image enhancement failed", e)
-            throw IllegalStateException(
-                e.localizedMessage ?: "Gagal memperjelas gambar dengan AI.",
-                e,
-            )
+            val raw = e.localizedMessage.orEmpty()
+            val lower = raw.lowercase()
+            val friendly = when {
+                "app check" in lower || "403" in lower || "attestation" in lower || "recaptcha" in lower ->
+                    "Verifikasi App Check ditolak ($raw). Pastikan APK dibangun ulang dari GitHub terbaru dengan debug.keystore.base64 yang sesuai."
+                "billing" in lower || "blaze" in lower || "paid" in lower || "quota" in lower || "429" in lower ->
+                    "Fitur edit gambar AI memerlukan kuota aktif / paket Firebase Blaze ($raw)."
+                "not found" in lower || "404" in lower || "unsupported" in lower ->
+                    "Model gambar AI belum tersedia pada proyek Firebase Anda ($raw)."
+                raw.isNotBlank() ->
+                    "Gagal memperjelas gambar dengan AI: $raw"
+                else ->
+                    "Gagal memperjelas gambar dengan AI."
+            }
+            throw IllegalStateException(friendly, e)
         }
     }
 

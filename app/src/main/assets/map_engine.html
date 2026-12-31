@@ -1281,39 +1281,47 @@
 
       // Clean WebGL snapshot capture (no UI chrome/crosshair/badges) resized to <= 1024px JPEG
       window.rfCaptureSnapshot = function () {
-        const send = function (dataUrl) {
+        let done = false;
+        const send = function (payload) {
+          if (done) return;
+          done = true;
           if (window.RangeFinderBridge && window.RangeFinderBridge.onSnapshotCaptured) {
-            window.RangeFinderBridge.onSnapshotCaptured(dataUrl || '');
+            window.RangeFinderBridge.onSnapshotCaptured(payload || '');
+          }
+        };
+        const doCapture = function () {
+          try {
+            const srcCanvas = map.getCanvas();
+            if (!srcCanvas || srcCanvas.width === 0 || srcCanvas.height === 0) {
+              send('ERR:Kanvas peta belum siap.');
+              return;
+            }
+            const maxSide = 1024;
+            const scale = Math.min(1, maxSide / Math.max(srcCanvas.width, srcCanvas.height));
+            const outW = Math.max(1, Math.round(srcCanvas.width * scale));
+            const outH = Math.max(1, Math.round(srcCanvas.height * scale));
+            const off = document.createElement('canvas');
+            off.width = outW;
+            off.height = outH;
+            const ctx = off.getContext('2d');
+            if (sim3DActive && closeZoomStyle === 'SATELLITE_3D') {
+              ctx.filter = 'contrast(1.11) saturate(1.14) brightness(1.03)';
+            }
+            ctx.drawImage(srcCanvas, 0, 0, outW, outH);
+            send(off.toDataURL('image/jpeg', 0.88));
+          } catch (e) {
+            send('ERR:' + (e && e.message ? e.message : 'Gagal membaca gambar peta.'));
           }
         };
         try {
+          const timer = setTimeout(doCapture, 350);
           map.once('render', function () {
-            try {
-              const srcCanvas = map.getCanvas();
-              if (!srcCanvas || srcCanvas.width === 0 || srcCanvas.height === 0) {
-                send('');
-                return;
-              }
-              const maxSide = 1024;
-              const scale = Math.min(1, maxSide / Math.max(srcCanvas.width, srcCanvas.height));
-              const outW = Math.max(1, Math.round(srcCanvas.width * scale));
-              const outH = Math.max(1, Math.round(srcCanvas.height * scale));
-              const off = document.createElement('canvas');
-              off.width = outW;
-              off.height = outH;
-              const ctx = off.getContext('2d');
-              if (sim3DActive && closeZoomStyle === 'SATELLITE_3D') {
-                ctx.filter = 'contrast(1.11) saturate(1.14) brightness(1.03)';
-              }
-              ctx.drawImage(srcCanvas, 0, 0, outW, outH);
-              send(off.toDataURL('image/jpeg', 0.88));
-            } catch (e) {
-              send('');
-            }
+            clearTimeout(timer);
+            doCapture();
           });
           map.triggerRepaint();
         } catch (e) {
-          send('');
+          doCapture();
         }
       };
 
