@@ -17,14 +17,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apartment
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.SatelliteAlt
-import androidx.compose.material.icons.rounded.ViewInAr
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -55,7 +58,9 @@ import com.example.ui.theme.SlopeAmber
 @Composable
 fun CloseZoomStyleDialog(
     selectedStyle: CloseZoomStyle,
+    isManualSharpEnabled: Boolean,
     onSelectStyle: (CloseZoomStyle) -> Unit,
+    onToggleManualSharp: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     Dialog(onDismissRequest = onDismiss) {
@@ -102,19 +107,6 @@ fun CloseZoomStyleDialog(
                 Spacer(modifier = Modifier.height(14.dp))
 
                 StyleOptionCard(
-                    title = stringResource(R.string.option_cartoon_sim_title),
-                    subtitle = stringResource(R.string.option_cartoon_sim_desc),
-                    icon = Icons.Rounded.ViewInAr,
-                    accent = LaserEmerald,
-                    accentBg = LaserEmeraldTint,
-                    selected = selectedStyle == CloseZoomStyle.CARTOON_SIM,
-                    onClick = { onSelectStyle(CloseZoomStyle.CARTOON_SIM) },
-                    testTag = "style_option_cartoon_sim",
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                StyleOptionCard(
                     title = stringResource(R.string.option_sat_3d_title),
                     subtitle = stringResource(R.string.option_sat_3d_desc),
                     icon = Icons.Rounded.Apartment,
@@ -137,6 +129,66 @@ fun CloseZoomStyleDialog(
                     onClick = { onSelectStyle(CloseZoomStyle.OFF) },
                     testTag = "style_option_off",
                 )
+
+                Spacer(modifier = Modifier.height(14.dp))
+                HorizontalDivider(color = GlassStroke)
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Manual real-time sharpening toggle applied to BOTH modes
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (isManualSharpEnabled) LaserEmeraldTint else ObsidianSurface)
+                        .border(
+                            1.dp,
+                            if (isManualSharpEnabled) LaserEmerald.copy(alpha = 0.7f) else GlassStroke,
+                            RoundedCornerShape(16.dp),
+                        )
+                        .clickable { onToggleManualSharp(!isManualSharpEnabled) }
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                        .testTag("manual_sharpen_toggle_row"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .background(LaserEmerald.copy(alpha = 0.16f), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoFixHigh,
+                            contentDescription = null,
+                            tint = LaserEmerald,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.label_manual_sharpen_title),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = InkPrimary,
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = stringResource(R.string.label_manual_sharpen_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = InkSecondary,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Switch(
+                        checked = isManualSharpEnabled,
+                        onCheckedChange = onToggleManualSharp,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = ObsidianSurface,
+                            checkedTrackColor = LaserEmerald,
+                        ),
+                        modifier = Modifier.testTag("manual_sharpen_switch"),
+                    )
+                }
             }
         }
     }

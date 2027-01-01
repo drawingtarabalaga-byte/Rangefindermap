@@ -54,7 +54,6 @@ object LocalMapEnhancer {
     suspend fun enhance(
         source: Bitmap,
         preset: LocalEnhancePreset,
-        isCartoonMode: Boolean,
         isSatellite3dMode: Boolean,
     ): Bitmap = withContext(Dispatchers.Default) {
         val working = if (source.config == Bitmap.Config.ARGB_8888) {
@@ -95,8 +94,8 @@ object LocalMapEnhancer {
         for (i in 0 until count) {
             histogram[lum[i].roundToInt().coerceIn(0, 255)]++
         }
-        val lowTarget = (count * if (isCartoonMode) 0.004f else 0.012f).roundToInt()
-        val highTarget = (count * if (isCartoonMode) 0.996f else 0.990f).roundToInt()
+        val lowTarget = (count * 0.012f).roundToInt()
+        val highTarget = (count * 0.990f).roundToInt()
         var acc = 0
         var pLow = 0f
         var pHigh = 255f
@@ -116,16 +115,12 @@ object LocalMapEnhancer {
             }
         }
         val stretchRange = (pHigh - pLow).coerceAtLeast(36f)
-        val dehazeMix = when {
-            isCartoonMode -> preset.contrastStrength * 0.45f
-            isSatellite3dMode -> preset.contrastStrength * 0.85f
-            else -> preset.contrastStrength
-        }
+        val dehazeMix = if (isSatellite3dMode) preset.contrastStrength * 0.85f else preset.contrastStrength
 
         // 2. Mild edge-preserving luminance denoise (fast 3x3 range-weighted filter)
         val denoisedLum = FloatArray(count)
         val rangeSigmaInv = 1f / (2f * 20f * 20f)
-        val denoiseMix = preset.denoiseStrength * if (isCartoonMode) 1.0f else 0.7f
+        val denoiseMix = preset.denoiseStrength * 0.7f
         for (y in 0 until h) {
             val yOff = y * w
             val yUp = max(0, y - 1) * w
@@ -163,12 +158,8 @@ object LocalMapEnhancer {
 
         // 4. Local shadow lift & S-curve contrast LUT blended with percentile dehaze
         val toneLut = FloatArray(256)
-        val gamma = when {
-            isCartoonMode -> 0.96f
-            isSatellite3dMode -> 0.90f
-            else -> 0.88f
-        }
-        val contrastGain = 1.0f + preset.contrastStrength * if (isCartoonMode) 0.16f else 0.24f
+        val gamma = if (isSatellite3dMode) 0.90f else 0.88f
+        val contrastGain = 1.0f + preset.contrastStrength * 0.24f
         for (i in 0..255) {
             val raw = i.toFloat()
             val stretched = ((raw - pLow) / stretchRange * 255f).coerceIn(0f, 255f)
@@ -182,18 +173,14 @@ object LocalMapEnhancer {
         }
 
         // 5. Recombine luminance detail, halo-suppressed sharpening, clarity & adaptive vibrance
-        val detailAmt = preset.detailAmount * if (isCartoonMode) 0.90f else 1.05f
-        val clarityAmt = preset.clarityAmount * if (isCartoonMode) 0.72f else 1.0f
+        val detailAmt = preset.detailAmount * 1.05f
+        val clarityAmt = preset.clarityAmount
         val maxHalo = when (preset) {
             LocalEnhancePreset.NATURAL -> 26f
             LocalEnhancePreset.SHARP -> 38f
             LocalEnhancePreset.EXTRA -> 52f
         }
-        val vibranceAmt = preset.vibranceBoost * when {
-            isCartoonMode -> 0.85f
-            isSatellite3dMode -> 1.05f
-            else -> 1.0f
-        }
+        val vibranceAmt = preset.vibranceBoost * if (isSatellite3dMode) 1.05f else 1.0f
 
         val outPixels = IntArray(count)
         for (i in 0 until count) {

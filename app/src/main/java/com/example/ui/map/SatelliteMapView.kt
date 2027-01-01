@@ -98,6 +98,11 @@ class MapEngineController {
         wv.evaluateJavascript("window.rfEnterCloseZoomNow && window.rfEnterCloseZoomNow('${style.name}');", null)
     }
 
+    fun syncManualSharp(enabled: Boolean) {
+        val wv = webView ?: return
+        wv.evaluateJavascript("window.rfSetManualSharp && window.rfSetManualSharp($enabled);", null)
+    }
+
     fun captureSnapshot() {
         val wv = webView ?: return
         wv.evaluateJavascript("window.rfCaptureSnapshot && window.rfCaptureSnapshot();", null)
@@ -337,6 +342,7 @@ fun SatelliteMapView(
     mapMode: MapMode,
     imageryProvider: ImageryProvider,
     closeZoomStyle: CloseZoomStyle,
+    isManualSharpEnabled: Boolean,
     terrainExaggeration: Double,
     isWaterFlowEnabled: Boolean,
     isMapReady: Boolean,
@@ -432,6 +438,12 @@ fun SatelliteMapView(
     LaunchedEffect(isMapReady, closeZoomStyle) {
         if (isMapReady) {
             controller.syncCloseZoomStyle(closeZoomStyle)
+        }
+    }
+
+    LaunchedEffect(isMapReady, isManualSharpEnabled) {
+        if (isMapReady) {
+            controller.syncManualSharp(isManualSharpEnabled)
         }
     }
 

@@ -12,7 +12,6 @@ enum class ImageryProvider {
 
 enum class CloseZoomStyle {
     OFF,
-    CARTOON_SIM,
     SATELLITE_3D,
 }
 
@@ -84,7 +83,8 @@ data class RangeFinderUiState(
     val showManualHeightDialog: Boolean = false,
     val mapMode: MapMode = MapMode.SATELLITE_2D,
     val imageryProvider: ImageryProvider = ImageryProvider.GOOGLE,
-    val closeZoomStyle: CloseZoomStyle = CloseZoomStyle.CARTOON_SIM,
+    val closeZoomStyle: CloseZoomStyle = CloseZoomStyle.SATELLITE_3D,
+    val isManualSharpEnabled: Boolean = true,
     val isSim3DActive: Boolean = false,
     val showCloseZoomDialog: Boolean = false,
     val isWaterFlowEnabled: Boolean = false,

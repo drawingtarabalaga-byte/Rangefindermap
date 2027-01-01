@@ -44,7 +44,7 @@ import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material.icons.rounded.ViewInAr
+import androidx.compose.material.icons.rounded.SatelliteAlt
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -91,10 +91,12 @@ import com.example.R
 import com.example.ai.AiEnhanceUiState
 import com.example.location.CompassSensorHelper
 import com.example.location.GpsLocationHelper
+import com.example.math.DistanceMath
 import com.example.model.CloseZoomStyle
 import com.example.model.ImageryProvider
 import com.example.model.MapMode
 import com.example.ui.components.AiEnhanceDialog
+import com.example.ui.components.CameraSlopeOverlay
 import com.example.ui.components.CloseZoomStyleDialog
 import com.example.ui.components.CompassPill
 import com.example.ui.components.CompassRoseCard
@@ -146,6 +148,7 @@ fun RangeFinderScreen(
     var showCompassCard by remember { mutableStateOf(false) }
     var isHeadingUpEnabled by remember { mutableStateOf(false) }
     var isCapturingForAi by remember { mutableStateOf(false) }
+    var showCameraSlope by remember { mutableStateOf(false) }
 
     val isAiBusy = isCapturingForAi ||
         aiEnhanceState is AiEnhanceUiState.Capturing ||
@@ -201,9 +204,10 @@ fun RangeFinderScreen(
     val msgGpsUnavailable = stringResource(R.string.msg_gps_unavailable)
     val msgWaterOn = stringResource(R.string.msg_water_flow_on)
     val msgWaterOff = stringResource(R.string.msg_water_flow_off)
-    val msgSimOn = stringResource(R.string.msg_sim_3d_on)
     val msgSat3dOn = stringResource(R.string.msg_sat_3d_on)
     val msgSimOff = stringResource(R.string.msg_sim_3d_off)
+    val msgSharpOn = stringResource(R.string.msg_manual_sharpen_on)
+    val msgSharpOff = stringResource(R.string.msg_manual_sharpen_off)
 
     fun fetchAndCenterGps() {
         viewModel.onSetLocatingGps(true)
@@ -291,6 +295,7 @@ fun RangeFinderScreen(
             mapMode = uiState.mapMode,
             imageryProvider = uiState.imageryProvider,
             closeZoomStyle = uiState.closeZoomStyle,
+            isManualSharpEnabled = uiState.isManualSharpEnabled,
             terrainExaggeration = uiState.terrainExaggeration,
             isWaterFlowEnabled = uiState.isWaterFlowEnabled,
             isMapReady = uiState.isMapReady,
@@ -346,6 +351,10 @@ fun RangeFinderScreen(
                     viewModel.onStepManualSlopeHeight(delta)
                 },
                 onOpenManualHeightDialog = viewModel::onOpenManualHeightDialog,
+                onOpenCameraSlope = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    showCameraSlope = true
+                },
                 onResetManualHeight = {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     viewModel.onSetManualSlopeHeight(0.0)
@@ -370,12 +379,11 @@ fun RangeFinderScreen(
                 )
 
                 AnimatedVisibility(
-                    visible = uiState.isSim3DActive && uiState.closeZoomStyle != CloseZoomStyle.OFF,
+                    visible = uiState.isSim3DActive && uiState.closeZoomStyle == CloseZoomStyle.SATELLITE_3D,
                     enter = fadeIn() + scaleIn(initialScale = 0.9f),
                     exit = fadeOut() + scaleOut(targetScale = 0.9f),
                 ) {
-                    val isSat3d = uiState.closeZoomStyle == CloseZoomStyle.SATELLITE_3D
-                    val badgeAccent = if (isSat3d) HydroCyan else LaserEmerald
+                    val badgeAccent = HydroCyan
                     Surface(
                         color = ObsidianGlass,
                         shape = RoundedCornerShape(999.dp),
@@ -395,16 +403,14 @@ fun RangeFinderScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(
-                                imageVector = if (isSat3d) Icons.Rounded.Apartment else Icons.Rounded.ViewInAr,
+                                imageVector = Icons.Rounded.Apartment,
                                 contentDescription = null,
                                 tint = badgeAccent,
                                 modifier = Modifier.size(15.dp),
                             )
                             Spacer(modifier = Modifier.width(5.dp))
                             Text(
-                                text = stringResource(
-                                    if (isSat3d) R.string.label_sat_3d_active else R.string.label_sim_3d_active,
-                                ),
+                                text = stringResource(R.string.label_sat_3d_active),
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = badgeAccent,
                                 maxLines = 1,
@@ -454,25 +460,23 @@ fun RangeFinderScreen(
                 }
             }
 
-            // Close-zoom 3D style picker button (Opsi 1 Cartoon Sim, Opsi 2 Satellite + 3D, or Off)
+            // Map style & manual sharpening picker button (Satelit + Gedung 3D or Satelit Saja)
             val styleAccent = when (uiState.closeZoomStyle) {
-                CloseZoomStyle.CARTOON_SIM -> if (uiState.isSim3DActive) LaserEmerald else SlopeAmber
                 CloseZoomStyle.SATELLITE_3D -> if (uiState.isSim3DActive) HydroCyan else SlopeAmber
-                CloseZoomStyle.OFF -> InkSecondary
+                CloseZoomStyle.OFF -> if (uiState.isManualSharpEnabled) LaserEmerald else InkSecondary
             }
             val styleBg = when {
-                uiState.isSim3DActive && uiState.closeZoomStyle == CloseZoomStyle.CARTOON_SIM -> LaserEmerald.copy(alpha = 0.22f)
                 uiState.isSim3DActive && uiState.closeZoomStyle == CloseZoomStyle.SATELLITE_3D -> HydroCyan.copy(alpha = 0.22f)
+                uiState.closeZoomStyle == CloseZoomStyle.OFF && uiState.isManualSharpEnabled -> LaserEmerald.copy(alpha = 0.16f)
                 else -> ObsidianGlass
             }
             val styleLabelRes = when (uiState.closeZoomStyle) {
-                CloseZoomStyle.CARTOON_SIM -> R.string.label_sim_3d_short
                 CloseZoomStyle.SATELLITE_3D -> R.string.label_sat_3d_short
                 CloseZoomStyle.OFF -> R.string.label_sat_only_short
             }
             val styleIcon = when (uiState.closeZoomStyle) {
                 CloseZoomStyle.SATELLITE_3D -> Icons.Rounded.Apartment
-                else -> Icons.Rounded.ViewInAr
+                CloseZoomStyle.OFF -> Icons.Rounded.SatelliteAlt
             }
             Surface(
                 color = styleBg,
@@ -878,18 +882,15 @@ fun RangeFinderScreen(
             onDismiss = viewModel::onDismissAiEnhance,
         )
 
-        // Close-zoom 3D style picker dialog (Opsi 1 Cartoon Sim, Opsi 2 Satellite + 3D, or Off)
+        // Map style & manual sharpening picker dialog (Satelit + Gedung 3D or Satelit Saja)
         if (uiState.showCloseZoomDialog) {
             CloseZoomStyleDialog(
                 selectedStyle = uiState.closeZoomStyle,
+                isManualSharpEnabled = uiState.isManualSharpEnabled,
                 onSelectStyle = { style ->
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     viewModel.onSelectCloseZoomStyle(style)
                     when (style) {
-                        CloseZoomStyle.CARTOON_SIM -> {
-                            mapController.enterCloseZoomNow(style)
-                            viewModel.onShowMessage(msgSimOn)
-                        }
                         CloseZoomStyle.SATELLITE_3D -> {
                             mapController.enterCloseZoomNow(style)
                             viewModel.onShowMessage(msgSat3dOn)
@@ -898,6 +899,11 @@ fun RangeFinderScreen(
                             viewModel.onShowMessage(msgSimOff)
                         }
                     }
+                },
+                onToggleManualSharp = { enabled ->
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    viewModel.onToggleManualSharp(enabled)
+                    viewModel.onShowMessage(if (enabled) msgSharpOn else msgSharpOff)
                 },
                 onDismiss = viewModel::onDismissCloseZoomDialog,
             )
@@ -943,6 +949,11 @@ fun RangeFinderScreen(
                 currentHeightMeters = uiState.manualSlopeHeightMeters,
                 currentFlatDistanceMeters = activeFlat,
                 onConfirm = viewModel::onSetManualSlopeHeight,
+                onOpenCameraSlope = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    viewModel.onDismissManualHeightDialog()
+                    showCameraSlope = true
+                },
                 onDismiss = viewModel::onDismissManualHeightDialog,
             )
         }
@@ -995,6 +1006,40 @@ fun RangeFinderScreen(
                 pointCount = uiState.points.size,
                 onConfirm = viewModel::onConfirmReset,
                 onDismiss = viewModel::onDismissResetConfirm,
+            )
+        }
+
+        // Full-screen Camera Slope Inclinometer with telescopic mil-dot reticle
+        if (showCameraSlope) {
+            val activeFlat = if (uiState.points.size >= 2) {
+                uiState.summary.totalHorizontalMeters
+            } else {
+                val lastPt = uiState.points.lastOrNull()
+                if (lastPt != null) {
+                    DistanceMath.haversineMeters(
+                        lastPt.latitude,
+                        lastPt.longitude,
+                        uiState.centerLatitude,
+                        uiState.centerLongitude,
+                    )
+                } else {
+                    0.0
+                }
+            }
+            CameraSlopeOverlay(
+                horizontalDistanceMeters = activeFlat,
+                pointCount = uiState.points.size,
+                onApplySlopeHeight = { deltaH, angleDeg ->
+                    viewModel.onSetManualSlopeHeight(deltaH)
+                    showCameraSlope = false
+                    val angleText = String.format(Locale.US, "%+.1f", angleDeg)
+                    val deltaText = String.format(Locale.US, "%+.1f", deltaH)
+                    viewModel.onShowMessage(
+                        context.getString(R.string.msg_camera_slope_applied, angleText, deltaText),
+                    )
+                },
+                onMessage = viewModel::onShowMessage,
+                onClose = { showCameraSlope = false },
             )
         }
     }

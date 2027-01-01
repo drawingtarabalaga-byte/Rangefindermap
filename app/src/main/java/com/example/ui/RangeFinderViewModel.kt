@@ -358,6 +358,12 @@ class RangeFinderViewModel : ViewModel() {
         }
     }
 
+    fun onToggleManualSharp(enabled: Boolean) {
+        _uiState.update { state ->
+            state.copy(isManualSharpEnabled = enabled)
+        }
+    }
+
     fun onOpenCloseZoomDialog() {
         _uiState.update { it.copy(showCloseZoomDialog = true) }
     }
@@ -463,13 +469,8 @@ class RangeFinderViewModel : ViewModel() {
 
     private fun runLocalEnhancement(bitmap: Bitmap, preset: LocalEnhancePreset) {
         val state = _uiState.value
-        val isCartoon = state.isSim3DActive && state.closeZoomStyle == CloseZoomStyle.CARTOON_SIM
         val isSat3d = state.isSim3DActive && state.closeZoomStyle == CloseZoomStyle.SATELLITE_3D
-        val modeLabel = when {
-            isCartoon -> "Simulator 3D Kartun"
-            isSat3d -> "Satelit + Gedung 3D"
-            else -> "Satelit"
-        }
+        val modeLabel = if (isSat3d) "Satelit + Gedung 3D" else "Satelit"
 
         viewModelScope.launch {
             if (_aiEnhanceState.value !is AiEnhanceUiState.Success) {
@@ -479,7 +480,6 @@ class RangeFinderViewModel : ViewModel() {
                 val enhanced = LocalMapEnhancer.enhance(
                     source = bitmap,
                     preset = preset,
-                    isCartoonMode = isCartoon,
                     isSatellite3dMode = isSat3d,
                 )
                 _aiEnhanceState.value = AiEnhanceUiState.Success(
@@ -503,20 +503,14 @@ class RangeFinderViewModel : ViewModel() {
 
     private fun runAiEnhancement(bitmap: Bitmap) {
         val state = _uiState.value
-        val isCartoon = state.isSim3DActive && state.closeZoomStyle == CloseZoomStyle.CARTOON_SIM
         val isSat3d = state.isSim3DActive && state.closeZoomStyle == CloseZoomStyle.SATELLITE_3D
-        val modeLabel = when {
-            isCartoon -> "Simulator 3D Kartun"
-            isSat3d -> "Satelit + Gedung 3D"
-            else -> "Satelit"
-        }
+        val modeLabel = if (isSat3d) "Satelit + Gedung 3D" else "Satelit"
 
         viewModelScope.launch {
             _aiEnhanceState.value = AiEnhanceUiState.Loading(bitmap, modeLabel, isLocalMode = false)
             try {
                 val enhanced = aiEnhancer.enhanceMapSnapshot(
                     originalBitmap = bitmap,
-                    isCartoonMode = isCartoon,
                     isSatellite3dMode = isSat3d,
                 )
                 _aiEnhanceState.value = AiEnhanceUiState.Success(

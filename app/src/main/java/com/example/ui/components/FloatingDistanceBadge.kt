@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Height
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.ShowChart
 import androidx.compose.material.icons.rounded.Straighten
@@ -75,6 +76,7 @@ fun FloatingDistanceBadge(
     onToggleMapMode: () -> Unit,
     onStepManualHeight: (Double) -> Unit,
     onOpenManualHeightDialog: () -> Unit,
+    onOpenCameraSlope: () -> Unit,
     onResetManualHeight: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -361,6 +363,25 @@ fun FloatingDistanceBadge(
                                 imageVector = Icons.Rounded.Add,
                                 contentDescription = "Tambah tinggi 1 meter",
                                 tint = InkPrimary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(30.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(LaserEmeraldTint)
+                                .border(1.dp, LaserEmerald.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
+                                .clickable(onClick = onOpenCameraSlope)
+                                .testTag("camera_slope_badge_button"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PhotoCamera,
+                                contentDescription = stringResource(R.string.cd_open_camera_slope),
+                                tint = LaserEmerald,
                                 modifier = Modifier.size(15.dp),
                             )
                         }

@@ -55,21 +55,16 @@ class MapAiEnhancer {
 
     suspend fun enhanceMapSnapshot(
         originalBitmap: Bitmap,
-        isCartoonMode: Boolean,
         isSatellite3dMode: Boolean,
     ): Bitmap {
-        val instruction = when {
-            isCartoonMode -> """
-                Enhance and sharpen this 3D cartoon diorama map screenshot into a crisp, vibrant, ultra-clean high-definition 3D miniature visualization.
-                Keep EVERY single building, road, park, tree, water body, and camera angle in the EXACT same position, proportion, and layout.
-                Do not add, remove, move, or invent new buildings or roads. Improve only sharpness, lighting smoothness, surface clarity, and edge definition.
-            """.trimIndent()
-            isSatellite3dMode -> """
+        val instruction = if (isSatellite3dMode) {
+            """
                 Faithfully upscale, denoise, and sharpen this aerial satellite imagery with translucent 3D building overlays into a crisp, high-clarity architectural aerial view.
                 Strictly preserve the EXACT position, geometry, footprint, and layout of every single building, roof, road, tree, and 3D extrusion.
                 Do NOT invent, move, add, or remove any buildings, vehicles, or roads. Focus solely on removing blur/compression noise, sharpening edges, restoring natural daylight clarity, and keeping the translucent 3D buildings crisp.
             """.trimIndent()
-            else -> """
+        } else {
+            """
                 Faithfully upscale, denoise, and sharpen this aerial satellite map image into a clear, crisp, high-resolution daylight aerial photograph.
                 Strictly preserve the EXACT position, shape, orientation, and layout of every building roof, road, path, tree, and land boundary.
                 Do NOT invent, move, add, or remove any objects. Only remove pixelation, compression artifacts, and haze while sharpening real edges and natural colors.
